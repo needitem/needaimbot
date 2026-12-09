@@ -705,10 +705,6 @@ void SimpleInference::releaseAllResources() {
     if (m_d_selectedTarget) { cudaFree(m_d_selectedTarget); m_d_selectedTarget = nullptr; }
     if (m_d_aimState) { cudaFree(m_d_aimState); m_d_aimState = nullptr; }
     if (m_d_runtimeAimConfig) { cudaFree(m_d_runtimeAimConfig); m_d_runtimeAimConfig = nullptr; }
-    if (m_d_stage1BestDist) { cudaFree(m_d_stage1BestDist); m_d_stage1BestDist = nullptr; }
-    if (m_d_stage1DistScore) { cudaFree(m_d_stage1DistScore); m_d_stage1DistScore = nullptr; }
-    if (m_d_stage1BestIou) { cudaFree(m_d_stage1BestIou); m_d_stage1BestIou = nullptr; }
-    if (m_d_stage1IouScore) { cudaFree(m_d_stage1IouScore); m_d_stage1IouScore = nullptr; }
 
     // Free result buffers
     for (int i = 0; i < kMaxCallbacksInFlight; ++i) {
@@ -924,27 +920,11 @@ bool SimpleInference::loadEngine(const std::string& enginePath) {
     m_numClasses = static_cast<int>(outputDims.d[1]) - 4;
     m_crosshairX = m_inputW * 0.5f;
     m_crosshairY = m_inputH * 0.5f;
-    if (m_maxDetections > m_numBoxes) {
-        m_maxDetections = m_numBoxes;
-    }
-    int stage1ThreadsRequired = 256;
-    if (m_numBoxes <= 128) stage1ThreadsRequired = 128;
-    if (m_numBoxes <= 64) stage1ThreadsRequired = 64;
-    if (m_numBoxes <= 32) stage1ThreadsRequired = 32;
-    const int stage1BlocksRequired =
-        (m_numBoxes + stage1ThreadsRequired - 1) / stage1ThreadsRequired;
-    if (m_maxDetections < stage1BlocksRequired) {
-        std::cout << "[SimpleInference] Raising max detections from " << m_maxDetections
-                  << " to " << stage1BlocksRequired
-                  << " (minimum required for stage-1 candidate blocks)" << std::endl;
-        m_maxDetections = stage1BlocksRequired;
-    }
 
     std::cout << "[SimpleInference] Input: " << m_inputW << "x" << m_inputH
               << " (" << (m_inputFP16 ? "FP16" : "FP32") << ")" << std::endl;
     std::cout << "[SimpleInference] Output: " << outputDims.d[1] << "x" << m_numBoxes
               << " (" << m_numClasses << " classes, " << (m_outputFP16 ? "FP16" : "FP32") << ")" << std::endl;
-    std::cout << "[SimpleInference] Max detections: " << m_maxDetections << std::endl;
 
     // Create CUDA stream with high priority
     int leastPriority = 0, greatestPriority = 0;
@@ -1005,14 +985,6 @@ bool SimpleInference::loadEngine(const std::string& enginePath) {
     if (err != cudaSuccess) return failCuda("cudaMalloc(aim state)", err);
     err = cudaMalloc(&m_d_runtimeAimConfig, sizeof(AimConfig));
     if (err != cudaSuccess) return failCuda("cudaMalloc(runtime aim config)", err);
-    err = cudaMalloc(&m_d_stage1BestDist, static_cast<size_t>(m_maxDetections) * sizeof(Detection));
-    if (err != cudaSuccess) return failCuda("cudaMalloc(stage-1 best by distance)", err);
-    err = cudaMalloc(&m_d_stage1DistScore, static_cast<size_t>(m_maxDetections) * sizeof(float));
-    if (err != cudaSuccess) return failCuda("cudaMalloc(stage-1 distance scores)", err);
-    err = cudaMalloc(&m_d_stage1BestIou, static_cast<size_t>(m_maxDetections) * sizeof(Detection));
-    if (err != cudaSuccess) return failCuda("cudaMalloc(stage-1 best by IoU)", err);
-    err = cudaMalloc(&m_d_stage1IouScore, static_cast<size_t>(m_maxDetections) * sizeof(float));
-    if (err != cudaSuccess) return failCuda("cudaMalloc(stage-1 IoU scores)", err);
 
     // Initialize GPU state buffers to zero
     cudaMemset(m_d_selectedTarget, 0, sizeof(Detection));
@@ -1197,7 +1169,7 @@ bool SimpleInference::executeFusedPipelinePostH2D(int width, int height,
     // One-pass GPU postprocess: decode + target select + movement + result packing
     cudaError_t postErr = postprocessYoloFusedGpu(
         m_d_output, m_outputFP16, m_numBoxes, m_numClasses,
-        confThreshold, allowedClassMask, m_maxDetections,
+        confThreshold, allowedClassMask,
         static_cast<float>(std::max(m_inputW, m_inputH)),
         m_crosshairX, m_crosshairY,
         static_cast<float>(width) / static_cast<float>(m_inputW),
@@ -1206,8 +1178,6 @@ bool SimpleInference::executeFusedPipelinePostH2D(int width, int height,
         iouThreshold, headYOffset, bodyYOffset,
         m_d_selectedTarget, m_d_aimState,
         dResultSlot,
-        m_d_stage1BestDist, m_d_stage1DistScore,
-        m_d_stage1BestIou, m_d_stage1IouScore,
         m_stream
     );
     if (postErr != cudaSuccess) {

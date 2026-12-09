@@ -274,7 +274,7 @@ struct InferenceResult {
     // Total: 48 bytes - still within a single 64B cache line
 };
 
-// One-pass fused postprocess:
+// One-pass fused postprocess, a single one-block kernel launch:
 // 1) Decode YOLO output
 // 2) Target selection with IoU stickiness
 // 3) Nonlinear P movement calculation
@@ -286,7 +286,6 @@ cudaError_t postprocessYoloFusedGpu(
     int num_classes,               // Number of classes
     float conf_threshold,          // Confidence threshold
     uint32_t allowedClassMask,     // Bitmask of allowed classes
-    int max_candidate_blocks,      // Upper bound of stage-1 candidate blocks
     float max_box_extent,          // Max valid width/height for decoded boxes
     float screen_center_x,         // Crosshair X
     float screen_center_y,         // Crosshair Y
@@ -300,10 +299,6 @@ cudaError_t postprocessYoloFusedGpu(
     Detection* d_selected_target,  // Persistent selected target (for IoU tracking)
     AimState* d_aim_state,         // Persistent movement state (device)
     InferenceResult* d_inference_result, // Packed output result (required)
-    Detection* d_stage1_best_dist, // [max_candidate_blocks] best candidate by distance per block
-    float* d_stage1_dist_score,    // [max_candidate_blocks] distance score per block
-    Detection* d_stage1_best_iou,  // [max_candidate_blocks] best candidate by IoU per block
-    float* d_stage1_iou_score,     // [max_candidate_blocks] IoU score per block
     cudaStream_t stream = 0
 );
 

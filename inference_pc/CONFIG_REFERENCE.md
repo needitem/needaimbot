@@ -90,7 +90,6 @@
 |---|---|---|
 | `conf_threshold` | 0.2 | 이 confidence 미만 탐지는 버림. 높이면 헛것↓·놓침↑. |
 | `head_class_id` | 1 | head 클래스 ID(모델 기준). 머리 우선 선택·조준점 계산에 사용. |
-| `max_detections` | 100 | 프레임당 디코드할 최대 박스 수(상한). |
 | `allowed_classes` | [0,1] | 이 클래스만 타겟 후보로 사용(0=body, 1=head 등). |
 | `pre_capture_shapes` | [[320,320]] | 시작 시 미리 CUDA 그래프를 캡처할 입력 해상도들. 들어오는 프레임 크기와 맞으면 콜드스타트 없음. |
 
