@@ -13,14 +13,21 @@
 #include <cfloat>
 #include <cstdio>
 #include <cmath>
+#include <type_traits>
 
 namespace gpa {
 
-constexpr int MAX_SELECTION_THREADS = 256;
+// The fused kernel runs as one block. 512 measured fastest on Orin for both the
+// 320 and 640 models: fewer warps lose scan parallelism, more only add warps to
+// the barrier and the cross-warp reduce.
+constexpr int MAX_SELECTION_THREADS = 512;
 constexpr int WARP_SIZE = 32;
 constexpr int MAX_SELECTION_WARPS = MAX_SELECTION_THREADS / WARP_SIZE;
 static_assert((MAX_SELECTION_THREADS % WARP_SIZE) == 0,
               "MAX_SELECTION_THREADS must be multiple of warp size");
+// The cross-warp reduce puts one warp result per lane of warp 0.
+static_assert(MAX_SELECTION_WARPS <= WARP_SIZE,
+              "cross-warp reduce needs at most one warp of warp results");
 
 template<bool kIsFp16>
 __device__ __forceinline__ float readValue(const void* buffer, size_t idx);
@@ -33,6 +40,33 @@ __device__ __forceinline__ float readValue<true>(const void* buffer, size_t idx)
 template<>
 __device__ __forceinline__ float readValue<false>(const void* buffer, size_t idx) {
     return reinterpret_cast<const float*>(buffer)[idx];
+}
+
+// kVec consecutive values starting at idx in one load. The caller guarantees idx
+// and the buffer are kVec-element aligned; 16 bytes is the widest load.
+template<bool kIsFp16, int kVec>
+__device__ __forceinline__ void readVec(const void* buffer, size_t idx, float (&out)[kVec]) {
+    if constexpr (kVec == 1) {
+        out[0] = readValue<kIsFp16>(buffer, idx);
+    } else if constexpr (kIsFp16) {
+        static_assert(kVec == 4 || kVec == 8, "FP16 reads are 8 or 16 bytes");
+        using Raw = std::conditional_t<kVec == 8, uint4, uint2>;
+        const Raw raw = *reinterpret_cast<const Raw*>(reinterpret_cast<const __half*>(buffer) + idx);
+        const __half2* pairs = reinterpret_cast<const __half2*>(&raw);
+#pragma unroll
+        for (int j = 0; j < kVec / 2; ++j) {
+            const float2 f = __half22float2(pairs[j]);
+            out[2 * j] = f.x;
+            out[2 * j + 1] = f.y;
+        }
+    } else {
+        static_assert(kVec == 4, "FP32 reads are 16 bytes");
+        const float4 v = *reinterpret_cast<const float4*>(reinterpret_cast<const float*>(buffer) + idx);
+        out[0] = v.x;
+        out[1] = v.y;
+        out[2] = v.z;
+        out[3] = v.w;
+    }
 }
 
 __device__ __forceinline__ Detection shuffleDownDetection(
@@ -191,50 +225,18 @@ __device__ __forceinline__ float computeStickinessScore(
     return fmaxf(iou, dist_score);
 }
 
+// Box half of the decode, run only for anchors whose best allowed class score
+// already passed the confidence test.
 template<bool kIsFp16>
-__device__ __forceinline__ bool decodeDetectionIfValid(
+__device__ __forceinline__ bool decodeBoxIfValid(
     const void* d_raw_output,
     int box_idx,
     int num_boxes,
-    int num_classes,
-    float conf_threshold,
-    uint32_t allowedClassMask,
+    float bestScore,
+    int bestClass,
     float max_box_extent,
     Detection& out_det)
 {
-    const int classLimit = (num_classes < 32) ? num_classes : 32;
-    if (classLimit <= 0) return false;
-
-    uint32_t classMask = allowedClassMask;
-    if (classLimit < 32) {
-        classMask &= ((1u << classLimit) - 1u);
-    }
-    if (classMask == 0u) return false;
-
-    float bestScore = -1.0f;
-    int bestClass = -1;
-    if ((classMask & (classMask - 1u)) == 0u) {
-        // Common fast path: only one allowed class.
-        bestClass = __ffs(classMask) - 1;
-        const int score_idx = (4 + bestClass) * num_boxes + box_idx;
-        bestScore = readValue<kIsFp16>(d_raw_output, static_cast<size_t>(score_idx));
-    } else {
-        while (classMask) {
-            const int c = __ffs(classMask) - 1;
-            classMask &= (classMask - 1u);
-            const int score_idx = (4 + c) * num_boxes + box_idx;
-            const float score = readValue<kIsFp16>(d_raw_output, static_cast<size_t>(score_idx));
-            if (score > bestScore) {
-                bestScore = score;
-                bestClass = c;
-            }
-        }
-    }
-
-    if (!(bestScore > conf_threshold) || bestClass < 0) {
-        return false;
-    }
-
     const float cx = readValue<kIsFp16>(d_raw_output, static_cast<size_t>(box_idx));
     const float cy = readValue<kIsFp16>(d_raw_output, static_cast<size_t>(num_boxes + box_idx));
     const float w  = readValue<kIsFp16>(d_raw_output, static_cast<size_t>(2 * num_boxes + box_idx));
@@ -270,8 +272,16 @@ __device__ __forceinline__ bool decodeDetectionIfValid(
     return true;
 }
 
-template<bool kIsFp16>
-__global__ void stage1DecodeAndSelectKernel(
+// The whole postprocess in ONE block: decode + both candidate rankings + target
+// choice + PD controller. The real work is a few thousand score reads that almost
+// all fail the confidence test, so a second launch, a global-memory hand-off of
+// per-block candidates and a second reduction were pure fixed cost per frame.
+// A single block is bound by instruction issue on one SM rather than by memory,
+// so the score scan reads kVec anchors per load; with per-anchor scalar reads the
+// 640 model (8400 anchors) was slower than the two-launch version it replaced.
+template<bool kIsFp16, int kVec>
+__global__ void __launch_bounds__(MAX_SELECTION_THREADS)
+fusedPostprocessKernel(
     const void* __restrict__ d_raw_output,
     int num_boxes,
     int num_classes,
@@ -280,21 +290,25 @@ __global__ void stage1DecodeAndSelectKernel(
     float max_box_extent,
     float screen_center_x,
     float screen_center_y,
+    float movement_scale_x,
+    float movement_scale_y,
     int head_class_id,
+    const AimConfig* __restrict__ d_aim_config,
+    float iou_stickiness_threshold,
     float head_y_offset,
     float body_y_offset,
-    const Detection* __restrict__ d_selected_target,
-    const AimConfig* __restrict__ d_aim_config,
-    Detection* __restrict__ d_stage1_best_dist,
-    float* __restrict__ d_stage1_dist_score,
-    Detection* __restrict__ d_stage1_best_iou,
-    float* __restrict__ d_stage1_iou_score)
+    Detection* __restrict__ d_selected_target,
+    AimState* __restrict__ d_aim_state,
+    InferenceResult* __restrict__ d_inference_result)
 {
     const float distance_stickiness_factor =
         d_aim_config ? d_aim_config->distance_stickiness_factor : 0.0f;
     const int head_deprioritized = (gpa::kHeadDeprioritized != 0.0f) ? 1 : 0;
+    // s_prevTarget is the tracked target as stored (classId -1 if none); the
+    // persistence logic keys on that. s_prevScorable is the stricter "has a
+    // usable box" test that gates stickiness scoring during the scan.
     __shared__ Detection s_prevTarget;
-    __shared__ bool s_prevValid;
+    __shared__ bool s_prevScorable;
     __shared__ Detection s_warpBestDistDet[MAX_SELECTION_WARPS];
     __shared__ Detection s_warpBestIouDet[MAX_SELECTION_WARPS];
     __shared__ float s_warpBestDist[MAX_SELECTION_WARPS];
@@ -309,44 +323,49 @@ __global__ void stage1DecodeAndSelectKernel(
     const int warpCount = (blockDim.x + WARP_SIZE - 1) / WARP_SIZE;
 
     if (tid == 0) {
-        Detection emptyTarget = {};
-        emptyTarget.classId = -1;
-        s_prevTarget = emptyTarget;
-        s_prevValid = false;
+        Detection cached = {};
+        cached.classId = -1;
         if (d_selected_target) {
-            const Detection cached = *d_selected_target;
-            const float w = cached.x2 - cached.x1;
-            const float h = cached.y2 - cached.y1;
-            if (cached.classId >= 0 && cached.confidence > 0.0f && w > 0.0f && h > 0.0f) {
-                s_prevTarget = cached;
-                s_prevValid = true;
-            }
+            cached = *d_selected_target;
         }
+        const float w = cached.x2 - cached.x1;
+        const float h = cached.y2 - cached.y1;
+        s_prevTarget = cached;
+        s_prevScorable =
+            cached.classId >= 0 && cached.confidence > 0.0f && w > 0.0f && h > 0.0f;
     }
     __syncthreads();
 
-    Detection localBestByDist = {};
-    localBestByDist.classId = -1;
-    float localBestDist = FLT_MAX;
-    int localBestIsHead = 0;
-    bool localHasDist = false;
-
-    Detection localBestByIou = {};
-    localBestByIou.classId = -1;
-    float localBestIou = -1.0f;
-    bool localHasIou = false;
-
-    const bool prevValid = s_prevValid;
+    const bool prevScorable = s_prevScorable;
     const Detection prevTarget = s_prevTarget;
 
-    const int globalStart = blockIdx.x * blockDim.x + tid;
-    const int stride = gridDim.x * blockDim.x;
-    for (int i = globalStart; i < num_boxes; i += stride) {
+    Detection bestByDist = {};
+    bestByDist.classId = -1;
+    float bestDist = FLT_MAX;
+    int bestIsHead = 0;
+    int hasDist = 0;
+
+    Detection bestByIou = {};
+    bestByIou.classId = -1;
+    float bestIou = -1.0f;
+    int hasIou = 0;
+
+    // Only classes that are both allowed and present can score.
+    const int classLimit = (num_classes < 32) ? num_classes : 32;
+    uint32_t classMask = (classLimit > 0) ? allowedClassMask : 0u;
+    if (classLimit > 0 && classLimit < 32) {
+        classMask &= ((1u << classLimit) - 1u);
+    }
+
+    // Anchor that passed the score test: decode its box and offer it to both
+    // rankings. Classes are scanned in increasing order with a strict '>', so
+    // the first of equal class scores wins.
+    auto consider = [&](int i, float score, int cls) {
+        if (cls < 0 || !(score > conf_threshold)) return;
         Detection det = {};
-        if (!decodeDetectionIfValid<kIsFp16>(
-                d_raw_output, i, num_boxes, num_classes, conf_threshold, allowedClassMask,
-                max_box_extent, det)) {
-            continue;
+        if (!decodeBoxIfValid<kIsFp16>(d_raw_output, i, num_boxes, score, cls,
+                                       max_box_extent, det)) {
+            return;
         }
 
         const float w = det.x2 - det.x1;
@@ -363,36 +382,66 @@ __global__ void stage1DecodeAndSelectKernel(
         // distance at every magnitude.
         const int detIsHead =
             (head_deprioritized != 0 && det.classId == head_class_id) ? 1 : 0;
-        if (!localHasDist ||
-            distCandidateBetter(detIsHead, effectiveDist, localBestIsHead, localBestDist)) {
-            localBestDist = effectiveDist;
-            localBestIsHead = detIsHead;
-            localBestByDist = det;
-            localHasDist = true;
+        if (!hasDist ||
+            distCandidateBetter(detIsHead, effectiveDist, bestIsHead, bestDist)) {
+            bestDist = effectiveDist;
+            bestIsHead = detIsHead;
+            bestByDist = det;
+            hasDist = 1;
         }
 
-        if (prevValid) {
+        if (prevScorable) {
             const float stickyScore = computeStickinessScore(
                 det, prevTarget, distance_stickiness_factor);
-            if (stickyScore > localBestIou) {
-                localBestIou = stickyScore;
-                localBestByIou = det;
-                localHasIou = true;
+            if (stickyScore > bestIou) {
+                bestIou = stickyScore;
+                bestByIou = det;
+                hasIou = 1;
             }
         }
+    };
+
+    // Each thread reads kVec consecutive anchors per class row in one load; the
+    // host picks kVec so that every row stays aligned and num_boxes % kVec == 0.
+    const int numVecs = num_boxes / kVec;
+    for (int v = tid; v < numVecs; v += blockDim.x) {
+        float bestScore[kVec];
+        int bestClass[kVec];
+#pragma unroll
+        for (int k = 0; k < kVec; ++k) {
+            bestScore[k] = -1.0f;
+            bestClass[k] = -1;
+        }
+        for (uint32_t m = classMask; m != 0u; m &= (m - 1u)) {
+            const int c = __ffs(m) - 1;
+            float score[kVec];
+            readVec<kIsFp16, kVec>(d_raw_output,
+                static_cast<size_t>(4 + c) * static_cast<size_t>(num_boxes) +
+                    static_cast<size_t>(v) * kVec,
+                score);
+#pragma unroll
+            for (int k = 0; k < kVec; ++k) {
+                if (score[k] > bestScore[k]) {
+                    bestScore[k] = score[k];
+                    bestClass[k] = c;
+                }
+            }
+        }
+#pragma unroll
+        for (int k = 0; k < kVec; ++k) {
+            consider(v * kVec + k, bestScore[k], bestClass[k]);
+        }
     }
 
-    int hasDist = localHasDist ? 1 : 0;
-    int hasIou = localHasIou ? 1 : 0;
-    warpReduceDistMin(localBestByDist, localBestDist, localBestIsHead, hasDist);
-    warpReduceIouMax(localBestByIou, localBestIou, hasIou);
+    warpReduceDistMin(bestByDist, bestDist, bestIsHead, hasDist);
+    warpReduceIouMax(bestByIou, bestIou, hasIou);
 
     if (lane == 0) {
-        s_warpBestDistDet[warp] = localBestByDist;
-        s_warpBestIouDet[warp] = localBestByIou;
-        s_warpBestDist[warp] = localBestDist;
-        s_warpBestIsHead[warp] = static_cast<uint8_t>(localBestIsHead ? 1u : 0u);
-        s_warpBestIou[warp] = localBestIou;
+        s_warpBestDistDet[warp] = bestByDist;
+        s_warpBestIouDet[warp] = bestByIou;
+        s_warpBestDist[warp] = bestDist;
+        s_warpBestIsHead[warp] = static_cast<uint8_t>(bestIsHead ? 1u : 0u);
+        s_warpBestIou[warp] = bestIou;
         s_warpHasDist[warp] = hasDist ? 1u : 0u;
         s_warpHasIou[warp] = hasIou ? 1u : 0u;
     }
@@ -402,211 +451,36 @@ __global__ void stage1DecodeAndSelectKernel(
         return;
     }
 
-    Detection bestByDist = {};
-    bestByDist.classId = -1;
-    float bestDist = FLT_MAX;
-    int bestIsHead = 0;
-    int hasBestByDist = 0;
+    // Lane k of warp 0 takes warp k's winner. Invalid entries never win the
+    // shuffle reduce, so lanes past warpCount only need their flags cleared.
+    hasDist = 0;
+    hasIou = 0;
     if (lane < warpCount) {
-        hasBestByDist = (s_warpHasDist[lane] != 0u) ? 1 : 0;
-        if (hasBestByDist) {
+        hasDist = s_warpHasDist[lane];
+        if (hasDist) {
             bestByDist = s_warpBestDistDet[lane];
             bestDist = s_warpBestDist[lane];
-            bestIsHead = (s_warpBestIsHead[lane] != 0u) ? 1 : 0;
+            bestIsHead = s_warpBestIsHead[lane];
         }
-    }
-    warpReduceDistMin(bestByDist, bestDist, bestIsHead, hasBestByDist);
-
-    Detection bestByIou = {};
-    bestByIou.classId = -1;
-    float bestIou = -1.0f;
-    int hasBestByIou = 0;
-    if (lane < warpCount) {
-        hasBestByIou = (s_warpHasIou[lane] != 0u) ? 1 : 0;
-        if (hasBestByIou) {
+        hasIou = s_warpHasIou[lane];
+        if (hasIou) {
             bestByIou = s_warpBestIouDet[lane];
             bestIou = s_warpBestIou[lane];
         }
     }
-    warpReduceIouMax(bestByIou, bestIou, hasBestByIou);
+    warpReduceDistMin(bestByDist, bestDist, bestIsHead, hasDist);
+    warpReduceIouMax(bestByIou, bestIou, hasIou);
 
     if (lane != 0) {
         return;
     }
 
-    const bool hasDistResult = (hasBestByDist != 0);
-    const bool hasIouResult = (hasBestByIou != 0);
-    if (!hasDistResult) {
-        bestByDist.classId = -1;
-        bestDist = FLT_MAX;
-    }
-    if (!hasIouResult) {
-        bestByIou.classId = -1;
-        bestIou = -1.0f;
-    }
+    const bool hasDistResult = (hasDist != 0);
+    const bool hasIouResult = (hasIou != 0);
 
-    const int outIdx = blockIdx.x;
-    if (hasDistResult) {
-        d_stage1_best_dist[outIdx] = bestByDist;
-        d_stage1_dist_score[outIdx] = bestDist;
-    } else {
-        Detection invalid = {};
-        invalid.classId = -1;
-        d_stage1_best_dist[outIdx] = invalid;
-        d_stage1_dist_score[outIdx] = FLT_MAX;
-    }
-
-    if (hasIouResult) {
-        d_stage1_best_iou[outIdx] = bestByIou;
-        d_stage1_iou_score[outIdx] = bestIou;
-    } else {
-        Detection invalid = {};
-        invalid.classId = -1;
-        d_stage1_best_iou[outIdx] = invalid;
-        d_stage1_iou_score[outIdx] = -1.0f;
-    }
-}
-
-__global__ void stage2FinalizeKernel(
-    int num_candidates,
-    const Detection* __restrict__ d_stage1_best_dist,
-    const float* __restrict__ d_stage1_dist_score,
-    const Detection* __restrict__ d_stage1_best_iou,
-    const float* __restrict__ d_stage1_iou_score,
-    float screen_center_x,
-    float screen_center_y,
-    float movement_scale_x,
-    float movement_scale_y,
-    int head_class_id,
-    const AimConfig* __restrict__ d_aim_config,
-    float iou_stickiness_threshold,
-    float head_y_offset,
-    float body_y_offset,
-    Detection* __restrict__ d_selected_target,
-    AimState* __restrict__ d_aim_state,
-    InferenceResult* __restrict__ d_inference_result)
-{
-    __shared__ Detection s_warpBestDistDet[MAX_SELECTION_WARPS];
-    __shared__ Detection s_warpBestIouDet[MAX_SELECTION_WARPS];
-    __shared__ float s_warpBestDist[MAX_SELECTION_WARPS];
-    __shared__ uint8_t s_warpBestIsHead[MAX_SELECTION_WARPS];
-    __shared__ float s_warpBestIou[MAX_SELECTION_WARPS];
-    __shared__ uint8_t s_warpHasDist[MAX_SELECTION_WARPS];
-    __shared__ uint8_t s_warpHasIou[MAX_SELECTION_WARPS];
-
-    const int tid = threadIdx.x;
-    const int lane = tid & (WARP_SIZE - 1);
-    const int warp = tid / WARP_SIZE;
-    const int warpCount = (blockDim.x + WARP_SIZE - 1) / WARP_SIZE;
-
-    // Same body-priority key stage 1 ranked by. Recomputed here rather than
-    // carried through global memory: the candidate's classId already says it.
-    const int head_deprioritized = (gpa::kHeadDeprioritized != 0.0f) ? 1 : 0;
-
-    Detection localBestByDist = {};
-    localBestByDist.classId = -1;
-    float localBestDist = FLT_MAX;
-    int localBestIsHead = 0;
-    bool localHasDist = false;
-
-    Detection localBestByIou = {};
-    localBestByIou.classId = -1;
-    float localBestIou = -1.0f;
-    bool localHasIou = false;
-
-    for (int i = tid; i < num_candidates; i += blockDim.x) {
-        Detection candDist = d_stage1_best_dist[i];
-        float distScore = d_stage1_dist_score[i];
-        const int candIsHead =
-            (head_deprioritized != 0 && candDist.classId == head_class_id) ? 1 : 0;
-        if (candDist.classId >= 0 &&
-            (!localHasDist ||
-             distCandidateBetter(candIsHead, distScore, localBestIsHead, localBestDist))) {
-            localBestDist = distScore;
-            localBestIsHead = candIsHead;
-            localBestByDist = candDist;
-            localHasDist = true;
-        }
-
-        Detection candIou = d_stage1_best_iou[i];
-        float iouScore = d_stage1_iou_score[i];
-        if (candIou.classId >= 0 && iouScore > localBestIou) {
-            localBestIou = iouScore;
-            localBestByIou = candIou;
-            localHasIou = true;
-        }
-    }
-
-    int hasDist = localHasDist ? 1 : 0;
-    int hasIou = localHasIou ? 1 : 0;
-    warpReduceDistMin(localBestByDist, localBestDist, localBestIsHead, hasDist);
-    warpReduceIouMax(localBestByIou, localBestIou, hasIou);
-
-    if (lane == 0) {
-        s_warpBestDistDet[warp] = localBestByDist;
-        s_warpBestIouDet[warp] = localBestByIou;
-        s_warpBestDist[warp] = localBestDist;
-        s_warpBestIsHead[warp] = static_cast<uint8_t>(localBestIsHead ? 1u : 0u);
-        s_warpBestIou[warp] = localBestIou;
-        s_warpHasDist[warp] = hasDist ? 1u : 0u;
-        s_warpHasIou[warp] = hasIou ? 1u : 0u;
-    }
-    __syncthreads();
-
-    if (warp != 0) {
-        return;
-    }
-
-    Detection bestByDist = {};
-    bestByDist.classId = -1;
-    float bestDist = FLT_MAX;
-    int bestIsHead = 0;
-    int hasBestByDist = 0;
-    if (lane < warpCount) {
-        hasBestByDist = (s_warpHasDist[lane] != 0u) ? 1 : 0;
-        if (hasBestByDist) {
-            bestByDist = s_warpBestDistDet[lane];
-            bestDist = s_warpBestDist[lane];
-            bestIsHead = (s_warpBestIsHead[lane] != 0u) ? 1 : 0;
-        }
-    }
-    warpReduceDistMin(bestByDist, bestDist, bestIsHead, hasBestByDist);
-
-    Detection bestByIou = {};
-    bestByIou.classId = -1;
-    float bestIou = -1.0f;
-    int hasBestByIou = 0;
-    if (lane < warpCount) {
-        hasBestByIou = (s_warpHasIou[lane] != 0u) ? 1 : 0;
-        if (hasBestByIou) {
-            bestByIou = s_warpBestIouDet[lane];
-            bestIou = s_warpBestIou[lane];
-        }
-    }
-    warpReduceIouMax(bestByIou, bestIou, hasBestByIou);
-
-    if (lane != 0) {
-        return;
-    }
-
-    const bool hasDistResult = (hasBestByDist != 0);
-    const bool hasIouResult = (hasBestByIou != 0);
-    (void)bestDist;
-    if (!hasDistResult) {
-        bestByDist.classId = -1;
-    }
-    if (!hasIouResult) {
-        bestByIou.classId = -1;
-        bestIou = -1.0f;
-    }
-
-    // Snapshot prev tracked target BEFORE we may overwrite it. The persistence
-    // path keeps prev alive across detection gaps so stickiness can re-acquire.
-    Detection prevTarget = {};
-    prevTarget.classId = -1;
-    if (d_selected_target) {
-        prevTarget = *d_selected_target;
-    }
+    // prevTarget was snapshotted before the scan and nothing has written
+    // d_selected_target since. The persistence path keeps it alive across
+    // detection gaps so stickiness can re-acquire.
     const int prevFramesSinceSeen = d_aim_state->frames_since_seen;
     const int trackPersistenceFrames = (d_aim_config)
         ? d_aim_config->track_persistence_frames : 0;
@@ -764,7 +638,6 @@ cudaError_t postprocessYoloFusedGpu(
     int num_classes,
     float conf_threshold,
     uint32_t allowedClassMask,
-    int max_candidate_blocks,
     float max_box_extent,
     float screen_center_x,
     float screen_center_y,
@@ -778,18 +651,12 @@ cudaError_t postprocessYoloFusedGpu(
     Detection* d_selected_target,
     AimState* d_aim_state,
     InferenceResult* d_inference_result,
-    Detection* d_stage1_best_dist,
-    float* d_stage1_dist_score,
-    Detection* d_stage1_best_iou,
-    float* d_stage1_iou_score,
     cudaStream_t stream)
 {
-    if (!d_raw_output || !d_aim_config || !d_aim_state || !d_inference_result ||
-        !d_stage1_best_dist || !d_stage1_dist_score ||
-        !d_stage1_best_iou || !d_stage1_iou_score) {
+    if (!d_raw_output || !d_aim_config || !d_aim_state || !d_inference_result) {
         return cudaErrorInvalidValue;
     }
-    if (num_boxes <= 0 || num_classes <= 0 || max_candidate_blocks <= 0) {
+    if (num_boxes <= 0 || num_classes <= 0) {
         return cudaErrorInvalidValue;
     }
     if (!isfinite(conf_threshold) || conf_threshold < 0.0f ||
@@ -799,70 +666,37 @@ cudaError_t postprocessYoloFusedGpu(
         return cudaErrorInvalidValue;
     }
 
-    int stage1Threads = 256;
-    if (num_boxes <= 128) stage1Threads = 128;
-    if (num_boxes <= 64) stage1Threads = 64;
-    if (num_boxes <= 32) stage1Threads = 32;
-    if (stage1Threads > MAX_SELECTION_THREADS) stage1Threads = MAX_SELECTION_THREADS;
-
-    int stage1Blocks = (num_boxes + stage1Threads - 1) / stage1Threads;
-    if (stage1Blocks < 1) stage1Blocks = 1;
-    if (stage1Blocks > max_candidate_blocks) stage1Blocks = max_candidate_blocks;
-
-    if (is_fp16) {
-        stage1DecodeAndSelectKernel<true><<<stage1Blocks, stage1Threads, 0, stream>>>(
-            d_raw_output,
-            num_boxes,
-            num_classes,
-            conf_threshold,
-            allowedClassMask,
-            max_box_extent,
-            screen_center_x,
-            screen_center_y,
-            head_class_id,
-            head_y_offset,
-            body_y_offset,
-            d_selected_target,
-            d_aim_config,
-            d_stage1_best_dist,
-            d_stage1_dist_score,
-            d_stage1_best_iou,
-            d_stage1_iou_score
-        );
-    } else {
-        stage1DecodeAndSelectKernel<false><<<stage1Blocks, stage1Threads, 0, stream>>>(
-            d_raw_output,
-            num_boxes,
-            num_classes,
-            conf_threshold,
-            allowedClassMask,
-            max_box_extent,
-            screen_center_x,
-            screen_center_y,
-            head_class_id,
-            head_y_offset,
-            body_y_offset,
-            d_selected_target,
-            d_aim_config,
-            d_stage1_best_dist,
-            d_stage1_dist_score,
-            d_stage1_best_iou,
-            d_stage1_iou_score
-        );
+    // Widest score read that keeps every class row aligned: 16 B (8 FP16 / 4
+    // FP32 anchors) when the anchor count allows, else 8 B, else scalar.
+    using KernelFn = decltype(&fusedPostprocessKernel<true, 1>);
+    const size_t elemBytes = is_fp16 ? sizeof(__half) : sizeof(float);
+    const uintptr_t base = reinterpret_cast<uintptr_t>(d_raw_output);
+    auto rowsAligned = [&](int vec) {
+        return (num_boxes % vec) == 0 && (base % (static_cast<size_t>(vec) * elemBytes)) == 0;
+    };
+    int vec = 1;
+    KernelFn kernel = is_fp16 ? fusedPostprocessKernel<true, 1> : fusedPostprocessKernel<false, 1>;
+    if (is_fp16 && rowsAligned(8)) {
+        vec = 8;
+        kernel = fusedPostprocessKernel<true, 8>;
+    } else if (rowsAligned(4)) {
+        vec = 4;
+        kernel = is_fp16 ? fusedPostprocessKernel<true, 4> : fusedPostprocessKernel<false, 4>;
     }
 
-    int stage2Threads = 256;
-    if (stage1Blocks <= 128) stage2Threads = 128;
-    if (stage1Blocks <= 64) stage2Threads = 64;
-    if (stage1Blocks <= 32) stage2Threads = 32;
-    if (stage2Threads > MAX_SELECTION_THREADS) stage2Threads = MAX_SELECTION_THREADS;
+    // One thread per vector read up to the cap: about one read per thread for
+    // 320 FP16 (2100 anchors, 4-wide) and two for 640 FP16 (8400, 8-wide).
+    const int numVecs = num_boxes / vec;
+    int threads = ((numVecs + WARP_SIZE - 1) / WARP_SIZE) * WARP_SIZE;
+    if (threads > MAX_SELECTION_THREADS) threads = MAX_SELECTION_THREADS;
 
-    stage2FinalizeKernel<<<1, stage2Threads, 0, stream>>>(
-        stage1Blocks,
-        d_stage1_best_dist,
-        d_stage1_dist_score,
-        d_stage1_best_iou,
-        d_stage1_iou_score,
+    kernel<<<1, threads, 0, stream>>>(
+        d_raw_output,
+        num_boxes,
+        num_classes,
+        conf_threshold,
+        allowedClassMask,
+        max_box_extent,
         screen_center_x,
         screen_center_y,
         movement_scale_x,

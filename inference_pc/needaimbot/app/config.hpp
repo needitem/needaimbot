@@ -81,7 +81,6 @@ struct Config {
     // Detection
     float confThreshold = 0.35f;
     int headClassId = 1;      // Head class for headshot priority
-    int maxDetections = 100;  // Maximum detections per frame
 
     // Class filtering (max 32 classes)
     std::vector<bool> classAllowed = std::vector<bool>(32, true);  // Which classes to target
@@ -224,7 +223,6 @@ struct Config {
 
             if (j.contains("conf_threshold")) confThreshold = j["conf_threshold"];
             if (j.contains("head_class_id")) headClassId = j["head_class_id"];
-            if (j.contains("max_detections")) maxDetections = j["max_detections"];
 
             if (j.contains("head_aim_point")) headAimPoint = j["head_aim_point"];
             if (j.contains("body_aim_point")) bodyAimPoint = j["body_aim_point"];
@@ -346,7 +344,6 @@ struct Config {
             section("DETECTION");
             j["conf_threshold"] = confThreshold;
             j["head_class_id"] = headClassId;
-            j["max_detections"] = maxDetections;
             {
                 nlohmann::json allowedList = nlohmann::json::array();
                 if (classAllowed.empty()) {
@@ -434,7 +431,6 @@ struct Config {
         std::cout << "[Config] UDP port: " << udpPort << std::endl;
         std::cout << "[Config] Confidence: " << confThreshold << std::endl;
         pd.print();
-        std::cout << "[Config] Max detections: " << maxDetections << std::endl;
         std::cout << "[Config] Shoot offset: (" << shootOffsetX << ", " << shootOffsetY << ")"
                   << ((shootOffsetX != 0.0f || shootOffsetY != 0.0f) ? "" : " (off)") << std::endl;
         std::cout << "[Config] Max in-flight frames: " << maxInFlightFrames << std::endl;

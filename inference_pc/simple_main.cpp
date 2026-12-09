@@ -289,7 +289,6 @@ int main(int argc, char* argv[]) {
 
     // 1. Load TensorRT engine
     gpa::SimpleInference inference;
-    inference.setMaxDetections(cfg.maxDetections);
     inference.setStageTimingEnabled(cfg.stageTimingEnabled);
     inference.setRealtimeEnabled(cfg.realtimeThreadsEnabled);
     if (cfg.cpuAffinityEnabled) {

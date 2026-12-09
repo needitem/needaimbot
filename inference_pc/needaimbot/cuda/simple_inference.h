@@ -60,14 +60,6 @@ public:
     int inputWidth() const { return m_inputW; }
     int inputHeight() const { return m_inputH; }
 
-    // Must be set before loadEngine(). Values are clamped to a safe range.
-    void setMaxDetections(int maxDetections) {
-        if (m_loaded) return;
-        if (maxDetections < 1) maxDetections = 1;
-        if (maxDetections > 4096) maxDetections = 4096;
-        m_maxDetections = maxDetections;
-    }
-
     // Set the bytes-per-pixel of incoming frames (3 = RGB, 4 = BGRA). Call before
     // runInferenceWithCallback / captureFullGraphForShape so the preprocess kernel
     // and graph-cache key match the incoming pixel format.
@@ -193,8 +185,6 @@ private:
     void* m_d_output = nullptr;      // Model output (float32 or float16)
     cudaStream_t m_stream = nullptr;
 
-    int m_maxDetections = 100;
-
     // --- Tegra/Orin zero-copy (unified memory) ---
     // On an integrated GPU that can map host memory, the pinned receive buffer is
     // read directly by the preprocess kernel and the result is written straight
@@ -223,10 +213,6 @@ private:
     Detection* m_d_selectedTarget = nullptr;  // Persistent selected target for IoU stickiness
     AimState* m_d_aimState = nullptr;         // Persistent movement state on GPU
     AimConfig* m_d_runtimeAimConfig = nullptr; // Runtime movement parameters read by graph kernels
-    Detection* m_d_stage1BestDist = nullptr;  // Stage-1 per-block best-by-distance
-    float* m_d_stage1DistScore = nullptr;     // Stage-1 per-block distance score
-    Detection* m_d_stage1BestIou = nullptr;   // Stage-1 per-block best-by-IoU
-    float* m_d_stage1IouScore = nullptr;      // Stage-1 per-block IoU score
 
     // Result buffers (per callback slot for both standard and graph paths)
     std::array<InferenceResult*, kMaxCallbacksInFlight> m_d_inferenceResult{};
