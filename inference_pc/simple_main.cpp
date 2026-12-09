@@ -17,7 +17,6 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
-#include <sstream>
 #include <thread>
 
 // --- Project headers ---
@@ -35,6 +34,8 @@
 #include "needaimbot/app/calib_logger.hpp"
 #include "needaimbot/app/perf_report.hpp"
 #include "needaimbot/app/runtime_diagnostics.hpp"
+#include "needaimbot/app/frame_rate_estimator.hpp"
+#include "needaimbot/app/stats_reporter.hpp"
 #include "needaimbot/capture/debug_frame_dump.hpp"
 
 // Forward declaration
@@ -411,10 +412,11 @@ int main(int argc, char* argv[]) {
     };
     const int maxPipelineInFlight = std::clamp(cfg.maxInFlightFrames, 1, 4);
     const uint32_t frameCreditDepth = static_cast<uint32_t>(std::clamp(cfg.frameCreditDepth, 1, 4));
-    const int perfStatsIntervalMs = std::clamp(cfg.perfStatsIntervalMs, 250, 10000);
     const int idleGraphPrecaptureIntervalMs = std::clamp(cfg.idleGraphPrecaptureIntervalMs, 20, 1000);
 
-    auto lastStatTime = std::chrono::steady_clock::now();
+    // The first stat window opens here (StatsReporter is built further down,
+    // once the perf log exists), so startup work below counts towards it.
+    const auto statsWindowStart = std::chrono::steady_clock::now();
 
     std::cout << "[Simple] Full GPU pipeline: ENABLED (inference + decode + target + nonlinear P)" << std::endl;
     std::cout << "[Simple] GPU Callback API: ENABLED (lowest latency, no sync wait)" << std::endl;
@@ -482,9 +484,8 @@ int main(int argc, char* argv[]) {
     uint64_t creditSentWindow = 0;
     uint32_t nextCreditMinFrameId = 0;
     PerfWindowStats perfWindow;
-    uint64_t lastUdpReceived = udpCapture.GetReceivedFrameCount();
-    uint64_t lastUdpDropped = udpCapture.GetDroppedFrameCount();
-    size_t lastStatusLineLen = 0;
+    StatsReporter statsReporter(cfg, statsWindowStart, udpCapture, inference,
+                                movementController, makcu, perfLog);
     bool graphCaptureFailedForShape = false;
     unsigned int failedGraphW = 0;
     unsigned int failedGraphH = 0;
@@ -593,12 +594,9 @@ int main(int argc, char* argv[]) {
     // submitMutex, so no atomics needed. shouldInfer() returns whether to run
     // inference for this frame given the live aim state and the keep-warm tail;
     // it refreshes lastAimingActive whenever aiming is truly active.
-    int64_t prevCaptureUnixMicros = 0;
-    double framePeriodUsEma = 0.0;
-    // How many plausible gaps the EMA has seen. The rescale itself uses the estimate
-    // from the first frame - a warming EMA still beats assuming aim_tuned_fps - but
-    // the log waits, or it announces the warm-up transient as if it were a rate.
-    long framePeriodSamples = 0;
+    // Capture frame-period estimate for the rate rescale; same serialization
+    // (only touched inside submitLatestFrameLocked).
+    FrameRateEstimator frameRate;
     Clock::time_point lastAimingActive{};
     auto shouldInfer = [&](bool aimingNow) -> bool {
         if (aimingNow) { lastAimingActive = Clock::now(); return true; }
@@ -728,38 +726,13 @@ int main(int argc, char* argv[]) {
         //   reversal peak -0.1% - no metric regresses.
         // Only the DEVIATION from this session's own typical staleness is applied,
         // so a constant clock-offset bias cancels out and only jitter is corrected.
-        // The frame period is just the gap between consecutive capture stamps - it
-        // needs no clock offset, so it is estimated outside the adaptive block that
-        // does. (It used to live inside, which meant the rate estimate died with the
-        // offset.) One stall must not poison it, hence the plausibility window.
-        if (acquiredCaptureUnixMicros != 0 && prevCaptureUnixMicros != 0) {
-            const int64_t periodUs =
-                static_cast<int64_t>(acquiredCaptureUnixMicros) - prevCaptureUnixMicros;
-            if (periodUs > 1000 && periodUs < 40000) {
-                // Slow on purpose. This drives the gain rescale, so whatever it
-                // tracks, the loop gain does too. At alpha 0.05 (20 frames, ~0.1s) it
-                // was chasing jitter rather than the rate: on a real capture the
-                // resulting scale had sd 0.036 and swung across 0.89 end to end,
-                // i.e. the gains were being modulated ~18% several times a second.
-                // 0.002 (500 frames, ~2s) puts that at sd 0.006 / span 0.06 while
-                // still following a genuine rate change in a couple of seconds.
-                //   alpha    0.05   0.02   0.01  0.005  0.002
-                //   sd      0.036  0.021  0.016  0.012  0.006
-                // The 1/n term makes it a running mean until the window fills, so
-                // startup converges immediately instead of over the first 500 frames.
-                ++framePeriodSamples;
-                // Skip the first gaps outright: graph capture and first-frame
-                // latency make them long, and a running mean that swallows them
-                // reads slow for thousands of frames afterwards.
-                if (framePeriodSamples > kFramePeriodWarmupSkip) {
-                    const double n = static_cast<double>(framePeriodSamples - kFramePeriodWarmupSkip);
-                    const double a = std::max(0.002, 1.0 / n);
-                    framePeriodUsEma = (framePeriodUsEma <= 0.0)
-                        ? static_cast<double>(periodUs)
-                        : framePeriodUsEma + a * (periodUs - framePeriodUsEma);
-                }
-            }
-        }
+
+        // Frame period from consecutive capture stamps (see FrameRateEstimator).
+        // It also records this frame's stamp as the next gap's start; nothing
+        // below reads that, so doing it here instead of after the rescale is
+        // equivalent.
+        const double framePeriodUsEma = frameRate.update(acquiredCaptureUnixMicros);
+        const long framePeriodSamples = frameRate.samples();
 
         // --- Frame-rate normalisation ---
         // Convert the authored gains to whatever rate we are actually getting. Until
@@ -787,10 +760,6 @@ int main(int argc, char* argv[]) {
                           << ") -> gain x" << std::setprecision(2) << r
                           << std::defaultfloat << std::endl;
             }
-        }
-        // Period estimate for rate-adaptive gain scaling.
-        if (acquiredCaptureUnixMicros != 0) {
-            prevCaptureUnixMicros = static_cast<int64_t>(acquiredCaptureUnixMicros);
         }
 
         const bool graphReady = inference.isFullGraphReadyForShape(
@@ -1080,19 +1049,16 @@ int main(int argc, char* argv[]) {
         // the window counters/perfWindow above - those are only ever touched
         // while holding submitMutex, so read-and-reset them under the same
         // lock for a mutually consistent snapshot).
-        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastStatTime).count();
-        if (elapsed >= perfStatsIntervalMs) {
-            int recvSnapshot, submittedSnapshot, busyDropSnapshot, submitFailSnapshot;
-            uint64_t creditSnapshot;
-            PerfWindowStats perfSnapshot;
+        if (statsReporter.due(now)) {
+            StatsWindow statsWindow;
             {
                 std::lock_guard<std::mutex> lock(submitMutex);
-                recvSnapshot = recvFramesWindow;
-                submittedSnapshot = submittedFramesWindow;
-                busyDropSnapshot = busyDropWindow;
-                submitFailSnapshot = submitFailWindow;
-                creditSnapshot = creditSentWindow;
-                perfSnapshot = perfWindow;
+                statsWindow.recvFrames = recvFramesWindow;
+                statsWindow.submittedFrames = submittedFramesWindow;
+                statsWindow.busyDrops = busyDropWindow;
+                statsWindow.submitFails = submitFailWindow;
+                statsWindow.creditsSent = creditSentWindow;
+                statsWindow.perf = perfWindow;
                 recvFramesWindow = 0;
                 submittedFramesWindow = 0;
                 busyDropWindow = 0;
@@ -1104,122 +1070,7 @@ int main(int argc, char* argv[]) {
             // to it would otherwise wait for the next tick.
             runHandedOffSubmit();
 
-            int completedFrames = g_frameCount.exchange(0, std::memory_order_relaxed);  // Atomic read and reset
-            const auto launchStats = inference.takeLaunchStats();
-            const uint64_t callbackLatencySamples =
-                g_callbackLatencySamples.exchange(0, std::memory_order_relaxed);
-            const int64_t callbackLatencyTotalUs =
-                g_callbackLatencyTotalUs.exchange(0, std::memory_order_relaxed);
-            const int64_t callbackLatencyMaxUs =
-                g_callbackLatencyMaxUs.exchange(0, std::memory_order_relaxed);
-            const uint64_t moveQueueDropped = movementController.takeDroppedCount();
-            const double callbackAvgMs = callbackLatencySamples == 0
-                ? 0.0
-                : static_cast<double>(callbackLatencyTotalUs) / callbackLatencySamples / 1000.0;
-            const double callbackMaxMs = static_cast<double>(callbackLatencyMaxUs) / 1000.0;
-            // Only drain the 512-bucket histograms when stats are on; with stats
-            // off nothing is recorded, so skip the per-window work entirely.
-            const LatencyHistogram callbackHist =
-                cfg.perfStatsEnabled ? g_callbackLatencyHist.drain() : LatencyHistogram{};
-            const uint64_t e2eSamples =
-                g_e2eLatencySamples.exchange(0, std::memory_order_relaxed);
-            const int64_t e2eTotalUs = g_e2eLatencyTotalUs.exchange(0, std::memory_order_relaxed);
-            const int64_t e2eMaxUs = g_e2eLatencyMaxUs.exchange(0, std::memory_order_relaxed);
-            const double e2eAvgMs = e2eSamples == 0
-                ? 0.0
-                : static_cast<double>(e2eTotalUs) / e2eSamples / 1000.0;
-            const double e2eMaxMs = static_cast<double>(e2eMaxUs) / 1000.0;
-            const LatencyHistogram e2eHist =
-                cfg.perfStatsEnabled ? g_e2eLatencyHist.drain() : LatencyHistogram{};
-            const auto usToMs = [](int64_t us) { return static_cast<double>(us) / 1000.0; };
-            uint64_t udpReceivedNow = udpCapture.GetReceivedFrameCount();
-            uint64_t udpReceivedDelta = udpReceivedNow - lastUdpReceived;
-            lastUdpReceived = udpReceivedNow;
-            uint64_t udpDroppedNow = udpCapture.GetDroppedFrameCount();
-            uint64_t udpDroppedDelta = udpDroppedNow - lastUdpDropped;
-            lastUdpDropped = udpDroppedNow;
-            const uint8_t statusButtonMask = makcu.buttonMask();
-            const bool aimActive = cfg.forceAimOn || controller::maskAiming(statusButtonMask);
-            const bool shootActive = controller::maskShooting(statusButtonMask);
-
-            // Screen: user-facing health only. FPS = completed inferences/s;
-            // drop = UDP frames lost this window. Everything diagnostic goes to
-            // the perf log below.
-            std::ostringstream status;
-            status << std::fixed << std::setprecision(1)
-                   << "[Simple] FPS:" << (completedFrames * 1000.0f / elapsed)
-                   << " aim:" << (aimActive ? "ON" : "OFF")
-                   << " shoot:" << (shootActive ? "ON" : "OFF")
-                   << " drop:" << udpDroppedDelta;
-
-            // Perf log: the full per-window metric set (avg/max + percentiles +
-            // optional stage breakdown), one timestamped line per window.
-            if (cfg.perfStatsEnabled && perfLog.isOpen()) {
-                std::ostringstream logline;
-                logline << std::fixed << std::setprecision(1)
-                        << formatWallClock()
-                        << " R:" << (recvSnapshot * 1000.0f / elapsed)
-                        << " S:" << (submittedSnapshot * 1000.0f / elapsed)
-                        << " D:" << (completedFrames * 1000.0f / elapsed)
-                        << " B:" << busyDropSnapshot
-                        << " F:" << submitFailSnapshot
-                        << " C:" << udpReceivedDelta
-                        << " U:" << udpDroppedDelta
-                        << " Cr:" << creditSnapshot
-                        << " I:" << busyCallbackTicketCount()
-                        << " A:" << (aimActive ? "ON" : "OFF")
-                        << " Sh:" << (shootActive ? "ON" : "OFF")
-                        << " Aw:" << perfSnapshot.averageAcquireMs() << "/" << perfSnapshot.maxAcquireMs() << "ms"
-                        << " Awp[" << usToMs(perfSnapshot.acquireHist.percentileUs(0.50)) << "/"
-                        << usToMs(perfSnapshot.acquireHist.percentileUs(0.95)) << "/"
-                        << usToMs(perfSnapshot.acquireHist.percentileUs(0.99)) << "]ms"
-                        << " Su:" << perfSnapshot.averageSubmitUs() << "/" << perfSnapshot.submitMaxUs << "us"
-                        << " Cb:" << callbackAvgMs << "/" << callbackMaxMs << "ms"
-                        << " Cbp[" << usToMs(callbackHist.percentileUs(0.50)) << "/"
-                        << usToMs(callbackHist.percentileUs(0.95)) << "/"
-                        << usToMs(callbackHist.percentileUs(0.99)) << "]ms"
-                        << " E2E:" << e2eAvgMs << "/" << e2eMaxMs << "ms"
-                        << " E2Ep[" << usToMs(e2eHist.percentileUs(0.50)) << "/"
-                        << usToMs(e2eHist.percentileUs(0.95)) << "/"
-                        << usToMs(e2eHist.percentileUs(0.99)) << "]ms"
-                        << " E2En:" << e2eSamples
-                        << " NF:" << perfSnapshot.acquireTimeouts
-                        << " IF:" << perfSnapshot.invalidFrames
-                        << " MD:" << moveQueueDropped
-                        << " G:" << launchStats.graph << "/" << launchStats.standard
-                        << "/" << launchStats.graphFallback;
-                if (cfg.stageTimingEnabled) {
-                    const auto st = inference.takeStageTimingStats();
-                    auto avgUs = [&](uint64_t total) {
-                        return st.samples == 0 ? 0.0 : static_cast<double>(total) / static_cast<double>(st.samples);
-                    };
-                    logline << " Stn:" << st.samples;
-                    if (st.droppedSamples) {
-                        // Untimeable completions are excluded from the averages
-                        // rather than folded in as 0us. Say how many, or the
-                        // breakdown silently describes fewer frames than ran.
-                        logline << " StDrop:" << st.droppedSamples;
-                    }
-                    logline << " St[h2d:" << avgUs(st.h2dUsTotal) << "/" << st.h2dUsMax
-                            << " pre:" << avgUs(st.preprocessUsTotal) << "/" << st.preprocessUsMax
-                            << " inf:" << avgUs(st.inferenceUsTotal) << "/" << st.inferenceUsMax
-                            << " post:" << avgUs(st.postprocessUsTotal) << "/" << st.postprocessUsMax
-                            << " d2h:" << avgUs(st.d2hUsTotal) << "/" << st.d2hUsMax << "us]";
-                }
-                const std::string line = logline.str();
-                perfLog.writeLine(line);
-                perfLog.maybeFlush(now);
-            }
-
-            const std::string statusLine = status.str();
-            std::cout << '\r' << statusLine;
-            if (lastStatusLineLen > statusLine.size()) {
-                std::cout << std::string(lastStatusLineLen - statusLine.size(), ' ');
-            }
-            std::cout << std::flush;
-            lastStatusLineLen = statusLine.size();
-
-            lastStatTime = now;
+            statsReporter.report(now, statsWindow, busyCallbackTicketCount);
         }
     }
 
