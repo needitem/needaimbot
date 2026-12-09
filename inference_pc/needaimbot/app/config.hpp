@@ -35,9 +35,6 @@
 //       assist deliberately kept human-like). A v5 file keeps the old x values.
 inline constexpr int kConfigVersion = 6;
 
-// Max per-frame swing of the adaptive dead-time correction, in frames. Bounds
-// the damage a bad clock-offset sample can do, and the in-flight ring is 4 deep.
-inline constexpr double kDeadtimeAdaptMax = 0.75;
 // Bounds on the frame-rate rescale. A wild period estimate must not be able to
 // swing the loop gain; outside this the capture is broken anyway.
 inline constexpr long kFramePeriodWarmupSkip = 30;   // graph capture / first frames
@@ -47,11 +44,6 @@ inline constexpr double kRateScaleMax = 2.00;   // ~72fps
 
 // Convert an AimConfig authored at one capture rate to the rate actually running.
 // r = T_actual / T_tuned.
-//
-//   x r   px/frame or per-frame coefficient : kp, max_step, lead_vgate, ff_v_ema,
-//                                             oneeuro_min_cutoff
-//   / r   frame counts, velocity multipliers : predict_frames, ff_gain
-//   fixed px, and things already carrying T  : softness, kd, lead_err_gate, beta
 //
 // Rate-adaptive scaling for Hybrid-C: kp and max_step scale with the frame-rate
 // ratio r (measured / tuned). Alpha-beta filter gains (alpha, beta) are
@@ -85,8 +77,7 @@ struct Config {
     float headAimPoint = 1.0f;   // Head: aim at bottom (neck area)
     float bodyAimPoint = 0.15f;  // Body: aim near top (chest area)
 
-    // Nonlinear P(D) aim controller (gains, One Euro, stickiness) -
-    // see needaimbot/mouse/pd_controller.hpp.
+    // Hybrid-C aim controller — see needaimbot/mouse/pd_controller.hpp.
     pd_controller::Settings pd;
 
     // Static shoot-offset aim-shift (applied while aiming + shooting).
@@ -142,9 +133,6 @@ struct Config {
     // Empty by default - capture happens lazily on first incoming frame.
     std::vector<std::pair<int, int>> preCaptureShapes;
     bool stageTimingEnabled = false;  // Per-stage CUDA event timings (opt-in)
-    // Use each frame's measured staleness for the in-flight dead-time subtraction
-    // instead of a fixed deadtime_frames. See trySubmitLatestFrame.
-    bool deadtimeAdaptive = true;
     // Frame-denominated parameters mean different physical things at different
     // capture rates, and the rate is NOT fixed - one 400s session ran 226-246fps,
     // and three captures on 2026-08-07 read 199, 206 and 237 depending on what was
@@ -153,25 +141,6 @@ struct Config {
     // the config mean what they say at aim_tuned_fps; the runtime does the rest.
     bool aimRateAdaptive = true;
     float aimTunedFps = 143.0f;
-    // The rate-independent part of the emit->visible dead time: USB plus the game's
-    // own render pipeline. The rest is capture sampling (~T/2), which follows the
-    // rate. Injection measured 11.60ms total at 143fps (T=6.99), so the fixed part
-    // is 8.10 - and expressed this way it reproduces that measurement at the rate it
-    // was taken instead of only at one rate.
-    //
-    // The shipped 10.2 is deliberately ~2ms ABOVE that. It is a damping choice, not
-    // a measurement, for two reasons:
-    //  - the real dead time is not knowable per session. It varies with load and
-    //    with the game's own frame time, and it cannot be measured while playing:
-    //    estimating it from our own emits (bench/deadtime_closedloop.py) returns
-    //    1.45-4.85 frames on captures whose injected truth is 1.66.
-    //  - the penalty is sharply asymmetric. Sweeping the plant 8-15ms at 231fps,
-    //    a w BELOW the plant blows up (overshoot 16.97 at w=2.10 vs plant 3.40)
-    //    while a w above it just slows down (reach 22 -> 38ms). Total-error spread
-    //    across the same plant range narrows monotonically with w: 30.8% at w=2.10,
-    //    17.3% at 2.85, 14.3% at 3.10.
-    // So this errs high on purpose. Lower it for speed, raise it for calm.
-    float inflightDeadtimeMs = 10.2f;
 
     // Calibration capture path (for bench/calibrate.py). Only the WHERE - the
     // logger is enabled by perf_stats_enabled, not by this path. A relative path
@@ -249,7 +218,6 @@ struct Config {
             if (j.contains("idle_graph_precapture_interval_ms")) idleGraphPrecaptureIntervalMs = j["idle_graph_precapture_interval_ms"];
             if (j.contains("config_version")) configVersion = j["config_version"];
             if (j.contains("stage_timing_enabled")) stageTimingEnabled = j["stage_timing_enabled"];
-            if (j.contains("deadtime_adaptive")) deadtimeAdaptive = j["deadtime_adaptive"];
             // A pre-v5 file holds gains that were ALREADY rescaled by hand for the
             // rate it was authored at. Letting the new default turn rate adaptation
             // on would rescale them a second time - about 0.6x at play rates - and
@@ -260,7 +228,6 @@ struct Config {
             aimRateAdaptive = (configVersion >= 5);
             if (j.contains("aim_rate_adaptive")) aimRateAdaptive = j["aim_rate_adaptive"];
             if (j.contains("aim_tuned_fps")) aimTunedFps = j["aim_tuned_fps"];
-            if (j.contains("inflight_deadtime_ms")) inflightDeadtimeMs = j["inflight_deadtime_ms"];
             // Split out of perf_stats_enabled in v4. A file written before that has
             // no such key and was authored expecting the old master-switch, so
             // inherit instead of defaulting to off - silently not recording a
@@ -365,7 +332,7 @@ struct Config {
             j["shoot_offset_y"] = shootOffsetY;
 
             section("AIM CONTROLLER + CENTER FILTER");
-            pd.save(j);  // PD gains, thumb gains, stickiness, One Euro
+            pd.save(j);
 
             section("PIPELINE / LATENCY");
             j["max_inflight_frames"] = maxInFlightFrames;
@@ -393,10 +360,8 @@ struct Config {
             j["perf_log_truncate_on_start"] = perfLogTruncateOnStart;
             j["config_version"] = kConfigVersion;
             j["stage_timing_enabled"] = stageTimingEnabled;
-            j["deadtime_adaptive"] = deadtimeAdaptive;
             j["aim_rate_adaptive"] = aimRateAdaptive;
             j["aim_tuned_fps"] = aimTunedFps;
-            j["inflight_deadtime_ms"] = inflightDeadtimeMs;
             j["force_aim_on"] = forceAimOn;
             j["calibration_log_enabled"] = calibrationLogEnabled;
             j["calibration_log_path"] = calibrationLogPath;
@@ -462,8 +427,8 @@ struct Config {
                       << configVersion << " < v" << kConfigVersion << ") ***" << std::endl;
             std::cout << "[Config]     Its values OVERRIDE the shipped defaults, so any"
                          " key it already has stays at the old value." << std::endl;
-            std::cout << "[Config]     Most likely stale: thumb_aim_kd_*, aim_kp_*,"
-                         " aim_softness_*, aim_max_step, oneeuro_min_cutoff." << std::endl;
+            std::cout << "[Config]     Most likely stale: aim_alpha, aim_beta,"
+                         " aim_kp, aim_max_step." << std::endl;
             if (configVersion < 5 && !aimRateAdaptive) {
                 std::cout << "[Config]     Rate normalisation stays OFF: a pre-v5 file's gains"
                              " were already rescaled by hand, and doing it again"
@@ -480,15 +445,11 @@ struct Config {
                          " the file to be reseeded from simple_config.default.json."
                       << std::endl;
         }
-        std::cout << "[Config] Adaptive dead-time: "
-                  << (deadtimeAdaptive ? "ON (per-frame measured staleness)"
-                                       : "OFF (fixed deadtime_frames)") << std::endl;
         std::cout << "[Config] Stage timing: "
                   << (stageTimingEnabled ? "ON" : "OFF") << std::endl;
         std::cout << "[Config] Rate normalisation: ";
         if (aimRateAdaptive)
-            std::cout << "ON (values authored at " << aimTunedFps << " fps, rescaled per frame;"
-                      << " deadtime " << inflightDeadtimeMs << "ms + T/2)";
+            std::cout << "ON (values authored at " << aimTunedFps << " fps, rescaled per frame)";
         else
             std::cout << "OFF (values used as-is)";
         std::cout << std::endl;
