@@ -1,0 +1,49 @@
+// Hybrid-C aim controller tunables: single source of truth (X-macro table).
+//
+// Usage: define AIM_PARAM(name, type, default, json_key, description), then
+// #include "aim_params.def". This file #undefs AIM_PARAM at its end, so every
+// includer defines it fresh right before including. No include guard: the
+// table is meant to be expanded several times.
+//
+// Expanded by:
+//   - gpa::AimConfig (simple_postprocess.h): GPU struct fields + defaults
+//   - pd_controller::Settings (pd_controller.hpp): members, gpuConfig(),
+//     JSON load()/save()
+//
+// Entry order == gpa::AimConfig field order, which is the layout uploaded to
+// the GPU. Do NOT reorder, insert, or change types without updating the
+// layout static_asserts in simple_postprocess.h.
+//
+// Units: errors/positions are model-input px; max_step is output px.
+// Infrastructure fields (aim_y_scale, aim_output_enabled, shoot offsets, ...)
+// are intentionally NOT in this table; they are hand-written because they
+// have special handling (clamping) or are not user JSON keys.
+
+// AIM_PARAM(name, type, default, json_key, description)
+
+// --- Alpha-beta filter (4-hypothesis delay bank) ---
+AIM_PARAM(alpha,          float, 0.110f, "aim_alpha",          "alpha-beta position gain (base)")
+AIM_PARAM(beta,           float, 0.003f, "aim_beta",           "alpha-beta velocity gain (base)")
+AIM_PARAM(v_init,         float, 0.545f, "aim_v_init",         "velocity init gain on a fresh hypothesis (two-point init)")
+AIM_PARAM(alpha_hi,       float, 0.459f, "aim_alpha_hi",       "innovation-adaptive alpha upper target (<=0 disables)")
+AIM_PARAM(r0,             float, 9.216f, "aim_r0",             "innovation scale (px) for the adaptive-alpha blend")
+AIM_PARAM(reinit_gate,    float, 25.86f, "aim_reinit_gate",    "innovation magnitude (px) above which a hypothesis re-inits")
+AIM_PARAM(j_lam,          float, 0.706f, "aim_j_lam",          "EMA factor of the per-hypothesis innovation cost J")
+AIM_PARAM(hyst,           float, 0.213f, "aim_hyst",           "relative J margin required to switch delay hypothesis")
+AIM_PARAM(growing_memory, int,   1,      "aim_growing_memory", "growing-memory startup gains (0/1)")
+
+// --- Biquad harmonic rejection (TDF-II, F(1)=1 constraint) ---
+AIM_PARAM(biq_b1,         float, 1.878f, "aim_biq_b1",         "biquad numerator coefficient b1")
+AIM_PARAM(biq_b2,         float, 0.968f, "aim_biq_b2",         "biquad numerator coefficient b2")
+AIM_PARAM(biq_a1,         float, 1.300f, "aim_biq_a1",         "biquad denominator coefficient a1")
+AIM_PARAM(biq_a2,         float, 0.961f, "aim_biq_a2",         "biquad denominator coefficient a2")
+AIM_PARAM(w_biq,          float, 0.067f, "aim_w_biq",          "biquad output blend weight (<=0 disables)")
+
+// --- Control law: u = kp*g*e + (1-kp)*geq*v ---
+AIM_PARAM(kp,             float, 0.412f, "aim_kp",             "proportional gain on predicted error")
+AIM_PARAM(lead,           float, 0.832f, "aim_lead",           "extra prediction horizon (frames) beyond hypothesis delay")
+AIM_PARAM(db,             float, 1.228f, "aim_db",             "soft deadzone radius (px), g = e^2/(e^2+db^2); <=0 disables")
+AIM_PARAM(geq,            float, 0.453f, "aim_geq",            "velocity feedforward gain")
+AIM_PARAM(max_step,       float, 26.5f,  "aim_max_step",       "per-frame move magnitude clamp (output px); <=0 disables")
+
+#undef AIM_PARAM

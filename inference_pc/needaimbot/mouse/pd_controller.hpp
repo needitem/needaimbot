@@ -19,30 +19,11 @@ namespace pd_controller {
 
 class Settings {
 public:
-    // --- Alpha-beta filter ---
-    float alpha = 0.110f;
-    float beta = 0.003f;
-    float v_init = 0.545f;
-    float alpha_hi = 0.459f;
-    float r0 = 9.216f;
-    float reinit_gate = 25.86f;
-    float j_lam = 0.706f;
-    float hyst = 0.213f;
-    int growing_memory = 1;
-
-    // --- Biquad ---
-    float biq_b1 = 1.878f;
-    float biq_b2 = 0.968f;
-    float biq_a1 = 1.300f;
-    float biq_a2 = 0.961f;
-    float w_biq = 0.067f;
-
-    // --- Control law ---
-    float kp = 0.412f;
-    float lead = 0.832f;
-    float db = 1.228f;
-    float geq = 0.453f;
-    float max_step = 26.5f;
+    // --- 19 tunables (alpha-beta filter, biquad, control law) ---
+    // Generated from aim_params.def: the single source of truth for names,
+    // types, defaults and JSON keys (shared with gpa::AimConfig).
+#define AIM_PARAM(name, type, def, key, desc) type name = def;
+#include "aim_params.def"
 
     // --- Infrastructure ---
     float aim_y_scale = 1.0f;
@@ -51,25 +32,8 @@ public:
 
     gpa::AimConfig gpuConfig() const {
         gpa::AimConfig c;
-        c.alpha = alpha;
-        c.beta = beta;
-        c.v_init = v_init;
-        c.alpha_hi = alpha_hi;
-        c.r0 = r0;
-        c.reinit_gate = reinit_gate;
-        c.j_lam = j_lam;
-        c.hyst = hyst;
-        c.growing_memory = growing_memory;
-        c.biq_b1 = biq_b1;
-        c.biq_b2 = biq_b2;
-        c.biq_a1 = biq_a1;
-        c.biq_a2 = biq_a2;
-        c.w_biq = w_biq;
-        c.kp = kp;
-        c.lead = lead;
-        c.db = db;
-        c.geq = geq;
-        c.max_step = max_step;
+#define AIM_PARAM(name, type, def, key, desc) c.name = name;
+#include "aim_params.def"
         c.aim_y_scale = aim_y_scale;
         return c;
     }
@@ -84,27 +48,11 @@ public:
     gpa::AimConfig thumbGpuConfig() const { return gpuConfig(); }
 
     void load(const nlohmann::json& j) {
-        if (j.contains("aim_alpha")) alpha = j["aim_alpha"];
-        if (j.contains("aim_beta")) beta = j["aim_beta"];
-        if (j.contains("aim_v_init")) v_init = j["aim_v_init"];
-        if (j.contains("aim_alpha_hi")) alpha_hi = j["aim_alpha_hi"];
-        if (j.contains("aim_r0")) r0 = j["aim_r0"];
-        if (j.contains("aim_reinit_gate")) reinit_gate = j["aim_reinit_gate"];
-        if (j.contains("aim_j_lam")) j_lam = j["aim_j_lam"];
-        if (j.contains("aim_hyst")) hyst = j["aim_hyst"];
-        if (j.contains("aim_growing_memory")) growing_memory = j["aim_growing_memory"].get<int>();
-
-        if (j.contains("aim_biq_b1")) biq_b1 = j["aim_biq_b1"];
-        if (j.contains("aim_biq_b2")) biq_b2 = j["aim_biq_b2"];
-        if (j.contains("aim_biq_a1")) biq_a1 = j["aim_biq_a1"];
-        if (j.contains("aim_biq_a2")) biq_a2 = j["aim_biq_a2"];
-        if (j.contains("aim_w_biq")) w_biq = j["aim_w_biq"];
-
-        if (j.contains("aim_kp")) kp = j["aim_kp"];
-        if (j.contains("aim_lead")) lead = j["aim_lead"];
-        if (j.contains("aim_db")) db = j["aim_db"];
-        if (j.contains("aim_geq")) geq = j["aim_geq"];
-        if (j.contains("aim_max_step")) max_step = j["aim_max_step"];
+        // get<type>() is what the implicit json -> arithmetic conversion
+        // calls, so this matches the former per-field lines exactly.
+#define AIM_PARAM(name, type, def, key, desc) \
+        if (j.contains(key)) name = j[key].get<type>();
+#include "aim_params.def"
 
         if (j.contains("aim_y_scale")) {
             aim_y_scale = std::clamp(j["aim_y_scale"].get<float>(), 0.0f, 4.0f);
@@ -112,27 +60,8 @@ public:
     }
 
     void save(nlohmann::json& j) const {
-        j["aim_alpha"] = alpha;
-        j["aim_beta"] = beta;
-        j["aim_v_init"] = v_init;
-        j["aim_alpha_hi"] = alpha_hi;
-        j["aim_r0"] = r0;
-        j["aim_reinit_gate"] = reinit_gate;
-        j["aim_j_lam"] = j_lam;
-        j["aim_hyst"] = hyst;
-        j["aim_growing_memory"] = growing_memory;
-
-        j["aim_biq_b1"] = biq_b1;
-        j["aim_biq_b2"] = biq_b2;
-        j["aim_biq_a1"] = biq_a1;
-        j["aim_biq_a2"] = biq_a2;
-        j["aim_w_biq"] = w_biq;
-
-        j["aim_kp"] = kp;
-        j["aim_lead"] = lead;
-        j["aim_db"] = db;
-        j["aim_geq"] = geq;
-        j["aim_max_step"] = max_step;
+#define AIM_PARAM(name, type, def, key, desc) j[key] = name;
+#include "aim_params.def"
         j["aim_y_scale"] = aim_y_scale;
     }
 
