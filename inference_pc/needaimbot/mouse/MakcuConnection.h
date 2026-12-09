@@ -9,16 +9,10 @@
 #include <condition_variable>
 #include <mutex>
 
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#define _WINSOCKAPI_
-#include <windows.h>
-#else
 #include <termios.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
-#endif
 
 class MakcuConnection
 {
@@ -52,26 +46,10 @@ private:
     void cleanup();
     void closeHandle();
 
-#ifdef _WIN32
-    bool configureDCB(uint32_t baud_rate);
-    bool configureTimeouts();
-    void safeMakcuClose();
-    bool writeAsync(const void* data, DWORD size);
-    bool waitForAsyncOperation(OVERLAPPED* overlapped, DWORD timeout_ms = 100);
-
-    HANDLE serial_handle_;
-    DCB dcb_config_;
-    COMMTIMEOUTS timeouts_;
-    OVERLAPPED write_overlapped_;
-    OVERLAPPED read_overlapped_;
-    HANDLE write_event_;
-    HANDLE read_event_;
-#else
     bool configurePort(int baud_rate);
 
     int serial_fd_;
     struct termios tty_config_;
-#endif
 
     std::atomic<bool> is_open_;
     std::atomic<bool> listening_;

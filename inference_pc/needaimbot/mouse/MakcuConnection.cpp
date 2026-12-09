@@ -5,19 +5,15 @@
 #include <mutex>
 #include <chrono>
 #include <cstring>
-#include <cstdio>
 #include <cerrno>
+#include <stdexcept>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <sys/ioctl.h>
 #include <sched.h>
 #include <pthread.h>
 #include <unistd.h>
 #include <poll.h>
 #include <linux/serial.h>
-#endif
 
 /* ---------- Makcu-specific constants ---------------------------- */
 static const uint32_t BOOT_BAUD = 115200;      // baud rate after initial connection
@@ -27,7 +23,12 @@ static const uint32_t WORK_BAUD = 4000000;     // working baud rate – 4 Mbit/s
 static const uint8_t BAUD_CHANGE_CMD[9] =
 { 0xDE,0xAD,0x05,0x00,0xA5,0x00,0x09,0x3D,0x00 };
 
-#ifndef _WIN32
+// Listener poll timeout: idle wake-ups are ~20/s instead of ~1000/s next to the
+// latency-critical threads, and shutdown waits at most this long for the join.
+static constexpr int kListenPollTimeoutMs = 50;
+// Back-off when poll() reports a persistent error condition, to avoid a busy spin.
+static constexpr int kListenErrorBackoffMs = 10;
+
 namespace {
 bool writeAllSerialFd(int fd, const char* data, size_t size, bool failFastOnWouldBlock) {
     if (fd < 0 || !data || size == 0) return false;
@@ -72,274 +73,6 @@ bool writeAllSerialFd(int fd, const char* data, size_t size, bool failFastOnWoul
     return true;
 }
 } // namespace
-#endif
-
-// Platform-specific implementations
-
-#ifdef _WIN32
-// =========================== WINDOWS IMPLEMENTATION ===========================
-
-MakcuConnection::MakcuConnection(const std::string& port, unsigned int /*baud_rate*/)
-    : serial_handle_(INVALID_HANDLE_VALUE),
-      is_open_(false),
-      listening_(false),
-      port_name_(port),
-      write_event_(NULL),
-      read_event_(NULL)
-{
-    ZeroMemory(&write_overlapped_, sizeof(write_overlapped_));
-    ZeroMemory(&read_overlapped_, sizeof(read_overlapped_));
-
-    write_event_ = CreateEvent(NULL, TRUE, FALSE, NULL);
-    read_event_ = CreateEvent(NULL, TRUE, FALSE, NULL);
-
-    if (write_event_ && read_event_) {
-        write_overlapped_.hEvent = write_event_;
-        read_overlapped_.hEvent = read_event_;
-    }
-
-    try {
-        if (!initializeMakcuConnection()) {
-            throw std::runtime_error("Failed to initialize Makcu connection to " + port);
-        }
-        std::cout << "[Makcu] Connected at 4Mbps! PORT: " << port
-                  << " (Native Windows API - Async I/O)" << std::endl;
-    } catch (const std::exception& e) {
-        cleanup();
-        if (write_event_) CloseHandle(write_event_);
-        if (read_event_) CloseHandle(read_event_);
-        std::cerr << "[Makcu] Initialization error: " << e.what() << std::endl;
-    }
-}
-
-bool MakcuConnection::initializeMakcuConnection() {
-    std::string full_port = "\\\\.\\" + port_name_;
-
-    serial_handle_ = CreateFileA(
-        full_port.c_str(),
-        GENERIC_READ | GENERIC_WRITE,
-        0, NULL, OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, NULL
-    );
-
-    if (serial_handle_ == INVALID_HANDLE_VALUE) {
-        std::cerr << "[Makcu] Unable to open port: " << port_name_
-                  << " (Error: " << GetLastError() << ")" << std::endl;
-        return false;
-    }
-
-    if (!configureDCB(BOOT_BAUD)) {
-        closeHandle();
-        return false;
-    }
-
-    if (!writeAsync(BAUD_CHANGE_CMD, sizeof(BAUD_CHANGE_CMD))) {
-        std::cerr << "[Makcu] Failed to send baud change command" << std::endl;
-        closeHandle();
-        return false;
-    }
-
-    CloseHandle(serial_handle_);
-    serial_handle_ = INVALID_HANDLE_VALUE;
-
-    if (write_event_) {
-        WaitForSingleObject(write_event_, 100);
-    }
-
-    serial_handle_ = CreateFileA(
-        full_port.c_str(),
-        GENERIC_READ | GENERIC_WRITE,
-        0, NULL, OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, NULL
-    );
-
-    if (serial_handle_ == INVALID_HANDLE_VALUE) {
-        std::cerr << "[Makcu] Unable to reopen port at high speed" << std::endl;
-        return false;
-    }
-
-    if (!configureDCB(WORK_BAUD)) {
-        closeHandle();
-        return false;
-    }
-
-    if (!configureTimeouts()) {
-        closeHandle();
-        return false;
-    }
-
-    constexpr DWORD BUFFER_SIZE = 256;
-    if (!SetupComm(serial_handle_, BUFFER_SIZE, BUFFER_SIZE)) {
-        std::cerr << "[Makcu] Warning: Failed to setup comm buffers" << std::endl;
-    }
-    PurgeComm(serial_handle_, PURGE_RXCLEAR | PURGE_TXCLEAR);
-
-    try {
-        startListening();
-        is_open_ = true;
-
-        // Enable button state streaming (event-driven, only emits on button changes)
-        // Reference: https://www.makcu.com/en/api#binary-protocol-format
-        // ASCII: .buttons(mode, period_ms) - mode: 1=raw, 2=constructed
-        // Use mode 2 (mut) = pure event-based, sends data ONLY when button state changes
-        // Output: km.<mask_u8>\r\n>>> where mask bits: 0=left, 1=right, 2=middle, 3=side1, 4=side2
-        std::this_thread::sleep_for(std::chrono::milliseconds(100)); // Wait for device to be ready
-        write("km.buttons(2,0)\r\n");
-        std::cout << "[Makcu] Button streaming enabled (pure event mode)" << std::endl;
-
-        return true;
-    } catch (const std::exception& e) {
-        std::cerr << "[Makcu] Failed to start listening thread: " << e.what() << std::endl;
-        closeHandle();
-        return false;
-    }
-}
-
-bool MakcuConnection::configureDCB(uint32_t baud_rate) {
-    ZeroMemory(&dcb_config_, sizeof(DCB));
-    dcb_config_.DCBlength = sizeof(DCB);
-
-    if (!GetCommState(serial_handle_, &dcb_config_)) {
-        std::cerr << "[Makcu] Failed to get comm state" << std::endl;
-        return false;
-    }
-
-    dcb_config_.BaudRate = baud_rate;
-    dcb_config_.ByteSize = 8;
-    dcb_config_.Parity = NOPARITY;
-    dcb_config_.StopBits = ONESTOPBIT;
-    dcb_config_.fBinary = TRUE;
-    dcb_config_.fParity = FALSE;
-    dcb_config_.fOutxCtsFlow = FALSE;
-    dcb_config_.fOutxDsrFlow = FALSE;
-    dcb_config_.fDtrControl = DTR_CONTROL_DISABLE;
-    dcb_config_.fDsrSensitivity = FALSE;
-    dcb_config_.fTXContinueOnXoff = FALSE;
-    dcb_config_.fOutX = FALSE;
-    dcb_config_.fInX = FALSE;
-    dcb_config_.fErrorChar = FALSE;
-    dcb_config_.fNull = FALSE;
-    dcb_config_.fRtsControl = RTS_CONTROL_DISABLE;
-    dcb_config_.fAbortOnError = FALSE;
-
-    if (!SetCommState(serial_handle_, &dcb_config_)) {
-        std::cerr << "[Makcu] Failed to set comm state for baud rate: " << baud_rate << std::endl;
-        return false;
-    }
-    return true;
-}
-
-bool MakcuConnection::configureTimeouts() {
-    timeouts_.ReadIntervalTimeout = 1;
-    timeouts_.ReadTotalTimeoutMultiplier = 0;
-    timeouts_.ReadTotalTimeoutConstant = 5;
-    timeouts_.WriteTotalTimeoutMultiplier = 0;
-    timeouts_.WriteTotalTimeoutConstant = 10;
-
-    if (!SetCommTimeouts(serial_handle_, &timeouts_)) {
-        std::cerr << "[Makcu] Failed to set timeouts" << std::endl;
-        return false;
-    }
-    return true;
-}
-
-void MakcuConnection::safeMakcuClose() {
-    if (!is_open_ || serial_handle_ == INVALID_HANDLE_VALUE) return;
-
-    std::cout << "[Makcu] Starting safe port closure..." << std::endl;
-
-    try {
-        const char* left_release = "LR\n";
-        const char* right_release = "RR\n";
-        const char* neutral_pos = "M0,0\n";
-        const char* stop_cmd = "STOP\n";
-
-        writeAsync(left_release, static_cast<DWORD>(strlen(left_release)));
-        writeAsync(right_release, static_cast<DWORD>(strlen(right_release)));
-        writeAsync(neutral_pos, static_cast<DWORD>(strlen(neutral_pos)));
-
-        if (write_event_) WaitForSingleObject(write_event_, 10);
-
-        FlushFileBuffers(serial_handle_);
-        PurgeComm(serial_handle_, PURGE_RXCLEAR | PURGE_TXCLEAR);
-
-        writeAsync(stop_cmd, static_cast<DWORD>(strlen(stop_cmd)));
-
-        if (write_event_) WaitForSingleObject(write_event_, 50);
-
-        if (serial_handle_ != INVALID_HANDLE_VALUE) {
-            CloseHandle(serial_handle_);
-            serial_handle_ = INVALID_HANDLE_VALUE;
-            std::cout << "[Makcu] Port closed successfully." << std::endl;
-        }
-
-        is_open_ = false;
-        listening_ = false;
-    } catch (const std::exception& e) {
-        std::cerr << "[Makcu] Error during safe close: " << e.what() << std::endl;
-    }
-}
-
-void MakcuConnection::cleanup() {
-    listening_ = false;
-    button_cv_.notify_all();
-    safeMakcuClose();
-
-    if (listening_thread_.joinable()) {
-        try {
-            listening_thread_.join();
-        } catch (const std::exception& e) {
-            std::cerr << "[Makcu] Error joining listening thread: " << e.what() << std::endl;
-        }
-    }
-}
-
-void MakcuConnection::closeHandle() {
-    if (serial_handle_ != INVALID_HANDLE_VALUE) {
-        CloseHandle(serial_handle_);
-        serial_handle_ = INVALID_HANDLE_VALUE;
-    }
-    is_open_ = false;
-}
-
-MakcuConnection::~MakcuConnection() {
-    cleanup();
-    if (write_event_) { CloseHandle(write_event_); write_event_ = NULL; }
-    if (read_event_) { CloseHandle(read_event_); read_event_ = NULL; }
-}
-
-bool MakcuConnection::isOpen() const { return is_open_; }
-
-bool MakcuConnection::writeAsync(const void* data, DWORD size) {
-    if (serial_handle_ == INVALID_HANDLE_VALUE) return false;
-    ResetEvent(write_overlapped_.hEvent);
-    DWORD bytes_written = 0;
-    BOOL result = WriteFile(serial_handle_, data, size, &bytes_written, &write_overlapped_);
-    if (!result) {
-        DWORD error = GetLastError();
-        if (error == ERROR_IO_PENDING) {
-            return waitForAsyncOperation(&write_overlapped_, 50);
-        }
-        return false;
-    }
-    return true;
-}
-
-bool MakcuConnection::waitForAsyncOperation(OVERLAPPED* overlapped, DWORD timeout_ms) {
-    DWORD result = WaitForSingleObject(overlapped->hEvent, timeout_ms);
-    if (result == WAIT_OBJECT_0) {
-        DWORD bytes_transferred;
-        return GetOverlappedResult(serial_handle_, overlapped, &bytes_transferred, FALSE) != 0;
-    }
-    if (result == WAIT_TIMEOUT) {
-        CancelIo(serial_handle_);
-    }
-    return false;
-}
-
-#else
-// =========================== LINUX IMPLEMENTATION ===========================
-
 // Auto-detect Makcu device - prefer CH343 driver device over cdc_acm
 static std::string detectMakcuDevice() {
     // Priority order: CH343 driver device > cdc_acm device
@@ -629,9 +362,6 @@ MakcuConnection::~MakcuConnection() {
 
 bool MakcuConnection::isOpen() const { return is_open_; }
 
-#endif  // _WIN32
-
-// Common implementation (both platforms)
 
 namespace {
 char* appendSignedInt(char* out, int value) {
@@ -686,35 +416,20 @@ void MakcuConnection::move(int x, int y) {
 void MakcuConnection::sendCommand(const char* command, size_t size) {
     if (!command || size == 0) return;
 
-#ifdef _WIN32
-    if (!is_open_ || serial_handle_ == INVALID_HANDLE_VALUE) return;
-    std::lock_guard<std::mutex> lock(write_mutex_);
-    if (!writeAsync(command, static_cast<DWORD>(size))) {
-        std::cerr << "[Makcu] Write operation failed" << std::endl;
-    }
-#else
     if (!is_open_ || serial_fd_ < 0) return;
     std::lock_guard<std::mutex> lock(write_mutex_);
     if (!writeAllSerialFd(serial_fd_, command, size, false)) {
         std::cerr << "[Makcu] Write operation failed" << std::endl;
     }
-#endif
 }
 
 bool MakcuConnection::sendCommandFast(const char* command, size_t size) {
     if (!command || size == 0) return false;
 
-#ifdef _WIN32
-    if (!is_open_ || serial_handle_ == INVALID_HANDLE_VALUE) return false;
-    std::unique_lock<std::mutex> lock(write_mutex_, std::try_to_lock);
-    if (!lock.owns_lock()) return false;
-    return writeAsync(command, static_cast<DWORD>(size));
-#else
     if (!is_open_ || serial_fd_ < 0) return false;
     std::unique_lock<std::mutex> lock(write_mutex_, std::try_to_lock);
     if (!lock.owns_lock()) return false;
     return writeAllSerialFd(serial_fd_, command, size, true);
-#endif
 }
 
 bool MakcuConnection::waitForButtonEvent(uint64_t last_sequence, int timeout_ms) {
@@ -745,15 +460,13 @@ void MakcuConnection::startListening() {
 void MakcuConnection::listeningThreadFunc() {
     std::cout << "[Makcu] Button streaming thread started" << std::endl;
 
-    // Set high priority for this thread (Linux)
-#ifndef _WIN32
+    // Set high priority for this thread
     struct sched_param param;
     param.sched_priority = sched_get_priority_max(SCHED_FIFO);
     if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &param) != 0) {
         const int niceRet = nice(-10);
         (void)niceRet;
     }
-#endif
 
     // Enable streaming mode: km.buttons(1) - raw mode, NO period parameter!
     // CRITICAL: Using period (e.g., km.buttons(1,10)) breaks streaming.
@@ -782,20 +495,30 @@ void MakcuConnection::listeningThreadFunc() {
             continue;
         }
 
-#ifndef _WIN32
         struct pollfd pfd;
         pfd.fd = serial_fd_;
         pfd.events = POLLIN | POLLERR | POLLHUP;
         pfd.revents = 0;
 
-        int pollRet = poll(&pfd, 1, 1);
-        if (pollRet <= 0) {
+        // poll() returns as soon as button bytes arrive, so the timeout adds no
+        // button latency; it only bounds how long cleanup() waits for this
+        // thread to notice listening_ == false (<= kListenPollTimeoutMs).
+        int pollRet = poll(&pfd, 1, kListenPollTimeoutMs);
+        if (pollRet == 0) {
+            continue;
+        }
+        if (pollRet < 0) {
+            if (errno != EINTR) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(kListenErrorBackoffMs));
+            }
             continue;
         }
         if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            // These stay asserted (e.g. device unplugged with the fd still open),
+            // so poll() would return immediately forever; back off instead of spinning.
+            std::this_thread::sleep_for(std::chrono::milliseconds(kListenErrorBackoffMs));
             continue;
         }
-#endif
 
         // Read incoming data - button events come as single bytes (mask value)
         ssize_t n = ::read(serial_fd_, read_buf, sizeof(read_buf));

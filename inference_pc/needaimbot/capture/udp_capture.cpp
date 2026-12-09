@@ -5,15 +5,8 @@
 #include <iostream>
 #include <new>
 
-#ifdef _WIN32
-#define SOCKADDR struct sockaddr
-#define WSAETIMEDOUT WSAETIMEDOUT
-#else
-#define SOCKADDR struct sockaddr
-#define WSAETIMEDOUT ETIMEDOUT
 #include <pthread.h>
 #include <sched.h>
-#endif
 
 namespace {
 bool isFrameIdNewer(uint32_t candidate, uint32_t baseline) {
@@ -405,7 +398,7 @@ void UDPCapture::rememberCreditTarget(const sockaddr_in& addr) {
 }
 
 bool UDPCapture::SendFrameCredit(uint32_t minFrameId, uint32_t credits) {
-    if (m_recvSocket == INVALID_SOCKET || credits == 0) return false;
+    if (m_recvSocket < 0 || credits == 0) return false;
 
     sockaddr_in target{};
     {
@@ -427,12 +420,12 @@ bool UDPCapture::SendFrameCredit(uint32_t minFrameId, uint32_t credits) {
 
     const int sent = sendto(m_recvSocket, reinterpret_cast<const char*>(&packet),
                             static_cast<int>(sizeof(packet)), 0,
-                            reinterpret_cast<SOCKADDR*>(&target), sizeof(target));
+                            reinterpret_cast<sockaddr*>(&target), sizeof(target));
     return sent == static_cast<int>(sizeof(packet));
 }
 
 void UDPCapture::SendClockSyncPing() {
-    if (m_recvSocket == INVALID_SOCKET) return;
+    if (m_recvSocket < 0) return;
 
     // Self-throttle to ~10/s so callers can invoke this every main-loop tick.
     const auto now = std::chrono::steady_clock::now();
@@ -455,7 +448,7 @@ void UDPCapture::SendClockSyncPing() {
     ping.t1 = static_cast<uint64_t>(nowUnixMicros());
     sendto(m_recvSocket, reinterpret_cast<const char*>(&ping),
            static_cast<int>(sizeof(ping)), 0,
-           reinterpret_cast<SOCKADDR*>(&target), sizeof(target));
+           reinterpret_cast<sockaddr*>(&target), sizeof(target));
 }
 
 void UDPCapture::handleSyncPong(const uint8_t* data, int len) {
@@ -495,16 +488,8 @@ int64_t UDPCapture::GetClockOffsetMicros(bool* valid) const {
 }
 
 bool UDPCapture::Initialize(unsigned short listenPort) {
-#ifdef _WIN32
-    WSADATA wsaData;
-    if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) {
-        std::cerr << "[UDPCapture] WSAStartup failed\n";
-        return false;
-    }
-#endif
-
     m_recvSocket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (m_recvSocket == INVALID_SOCKET) {
+    if (m_recvSocket < 0) {
         std::cerr << "[UDPCapture] Failed to create receive socket\n";
         return false;
     }
@@ -515,7 +500,6 @@ bool UDPCapture::Initialize(unsigned short listenPort) {
 
     int recvBufSize = 32 * 1024 * 1024;
     setsockopt(m_recvSocket, SOL_SOCKET, SO_RCVBUF, (char*)&recvBufSize, sizeof(recvBufSize));
-#ifndef _WIN32
     // The kernel clamps SO_RCVBUF to net.core.rmem_max (often ~208KB on stock
     // Jetson) - a too-small buffer silently drops bursts -> dropped frames.
     // Verify the actual size and warn so the cause is visible.
@@ -530,36 +514,30 @@ bool UDPCapture::Initialize(unsigned short listenPort) {
                       << "KB). Raise it: sudo sysctl -w net.core.rmem_max=33554432\n";
         }
     }
-#endif
 
     sockaddr_in bindAddr{};
     bindAddr.sin_family = AF_INET;
     bindAddr.sin_addr.s_addr = INADDR_ANY;
     bindAddr.sin_port = htons(listenPort);
-    if (bind(m_recvSocket, (SOCKADDR*)&bindAddr, sizeof(bindAddr)) == SOCKET_ERROR) {
+    if (bind(m_recvSocket, reinterpret_cast<sockaddr*>(&bindAddr), sizeof(bindAddr)) < 0) {
         std::cerr << "[UDPCapture] Failed to bind to port " << listenPort << "\n";
-        closesocket(m_recvSocket);
-        m_recvSocket = INVALID_SOCKET;
+        ::close(m_recvSocket);
+        m_recvSocket = -1;
         return false;
     }
 
     // Short recv timeout so stale-fragment cleanup runs promptly during traffic
     // gaps (frees half-assembled frame slots sooner).
-#ifdef _WIN32
-    DWORD timeout = 10;
-    setsockopt(m_recvSocket, SOL_SOCKET, SO_RCVTIMEO, (char*)&timeout, sizeof(timeout));
-#else
     struct timeval timeout;
     timeout.tv_sec = 0;
     timeout.tv_usec = 10000;
     setsockopt(m_recvSocket, SOL_SOCKET, SO_RCVTIMEO, (char*)&timeout, sizeof(timeout));
-#endif
 
     constexpr size_t kDefaultBufferSize = 640 * 640 * 4;
     if (!allocatePinnedBuffers(kDefaultBufferSize)) {
         std::cerr << "[UDPCapture] Failed to allocate capture buffers\n";
-        closesocket(m_recvSocket);
-        m_recvSocket = INVALID_SOCKET;
+        ::close(m_recvSocket);
+        m_recvSocket = -1;
         return false;
     }
 
@@ -570,22 +548,18 @@ bool UDPCapture::Initialize(unsigned short listenPort) {
 void UDPCapture::Shutdown() {
     StopCapture();
 
-    if (m_recvSocket != INVALID_SOCKET) {
-        closesocket(m_recvSocket);
-        m_recvSocket = INVALID_SOCKET;
+    if (m_recvSocket >= 0) {
+        ::close(m_recvSocket);
+        m_recvSocket = -1;
     }
 
     freePinnedBuffers();
     clearFragmentState();
-
-#ifdef _WIN32
-    WSACleanup();
-#endif
 }
 
 bool UDPCapture::StartCapture() {
     if (m_running.load(std::memory_order_relaxed)) return true;
-    if (m_recvSocket == INVALID_SOCKET) return false;
+    if (m_recvSocket < 0) return false;
 
     clearFragmentState();
 
@@ -630,7 +604,6 @@ void UDPCapture::StopCapture() {
 }
 
 void UDPCapture::receiveThread() {
-#ifndef _WIN32
     // Best-effort priority/affinity hints for lower receive jitter. The priority
     // request is gated by SetRealtimeEnabled(): it used to run unconditionally,
     // which made realtime_threads_enabled = false untrue for this thread.
@@ -656,11 +629,7 @@ void UDPCapture::receiveThread() {
             pthread_setaffinity_np(pthread_self(), sizeof(cpuset), &cpuset);
         }
     }
-#endif
 
-#ifndef __linux__
-    std::vector<uint8_t> recvBuffer(65536);
-#endif
     // A doomed (partial) frame holds one of the NUM_BUFFERS receive buffers for
     // this long. At 244fps frames arrive ~4.1ms apart and a 320x320 frame's
     // fragments occupy ~2.5ms of wire time on 1GbE, so 8ms is still ~2 frame
@@ -949,7 +918,6 @@ void UDPCapture::receiveThread() {
         }
     };
 
-#ifdef __linux__
     constexpr unsigned int kRecvBatchPackets = 32;
     std::array<std::array<uint8_t, 65536>, kRecvBatchPackets> batchBuffers{};
     std::array<sockaddr_in, kRecvBatchPackets> batchFromAddr{};
@@ -967,20 +935,9 @@ void UDPCapture::receiveThread() {
         batchMsgs[i].msg_hdr.msg_namelen = sizeof(sockaddr_in);
         batchMsgs[i].msg_len = 0;
     }
-#else
-    sockaddr_in fromAddr{};
-#ifdef _WIN32
-    int fromLen = sizeof(fromAddr);
-#else
-    socklen_t fromLen = sizeof(fromAddr);
-#endif
-#endif
 
-#ifdef __linux__
     uint64_t spinIdleCount = 0;
-#endif
     while (m_running.load(std::memory_order_relaxed)) {
-#ifdef __linux__
         for (unsigned int i = 0; i < kRecvBatchPackets; ++i) {
             batchMsgs[i].msg_hdr.msg_namelen = sizeof(sockaddr_in);
             batchMsgs[i].msg_len = 0;
@@ -1026,31 +983,6 @@ void UDPCapture::receiveThread() {
                           batchNow,
                           &batchFromAddr[static_cast<size_t>(i)]);
         }
-#else
-        fromLen = sizeof(fromAddr);
-        int ret = recvfrom(m_recvSocket, (char*)recvBuffer.data(), (int)recvBuffer.size(),
-                           0, (SOCKADDR*)&fromAddr, &fromLen);
-
-        if (ret <= 0) {
-#ifdef _WIN32
-            int err = WSAGetLastError();
-            if (err == WSAETIMEDOUT || err == WSAEWOULDBLOCK) {
-#else
-            int err = errno;
-            if (err == ETIMEDOUT || err == EWOULDBLOCK || err == EAGAIN) {
-#endif
-                cleanupStaleFragments(std::chrono::steady_clock::now());
-                continue;
-            }
-            continue;
-        }
-
-        const auto packetNow = std::chrono::steady_clock::now();
-        if (((++packetsSinceCleanup) & (kCleanupPacketInterval - 1)) == 0) {
-            cleanupStaleFragments(packetNow);
-        }
-        processPacket(recvBuffer.data(), ret, packetNow, &fromAddr);
-#endif
     }
 }
 
