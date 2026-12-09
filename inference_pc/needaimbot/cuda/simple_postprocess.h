@@ -53,30 +53,10 @@ struct AimState {
 
 // Hybrid-C controller configuration. CMA-ES optimised defaults.
 struct AimConfig {
-    // --- Alpha-beta filter (replaces One Euro) ---
-    float alpha = 0.110f;
-    float beta = 0.003f;
-    float v_init = 0.545f;
-    float alpha_hi = 0.459f;
-    float r0 = 9.216f;
-    float reinit_gate = 25.86f;
-    float j_lam = 0.706f;
-    float hyst = 0.213f;
-    int growing_memory = 1;
-
-    // --- Biquad harmonic rejection (TDF-II, F(1)=1 constraint) ---
-    float biq_b1 = 1.878f;
-    float biq_b2 = 0.968f;
-    float biq_a1 = 1.300f;
-    float biq_a2 = 0.961f;
-    float w_biq = 0.067f;
-
-    // --- Control law: u = kp*g*e + (1-kp)*geq*v ---
-    float kp = 0.412f;
-    float lead = 0.832f;
-    float db = 1.228f;
-    float geq = 0.453f;
-    float max_step = 26.5f;
+    // --- 19 tunables (alpha-beta filter, biquad, control law) ---
+    // Generated from aim_params.def; table order == field order (GPU layout).
+#define AIM_PARAM(name, type, def, key, desc) type name = def;
+#include "aim_params.def"
 
     // --- Infrastructure (preserved from previous controller) ---
     float distance_stickiness_factor = 0.4f;
@@ -143,3 +123,30 @@ cudaError_t postprocessYoloFusedGpu(
 );
 
 } // namespace gpa
+
+// AimConfig is memcpy'd to the GPU and read by the kernels: guard its layout
+// (19 tunables from aim_params.def + 6 infrastructure fields, all 4 bytes).
+#include <cstddef>
+#include <type_traits>
+
+namespace gpa {
+namespace aim_config_layout {
+constexpr int kNumTunables = 0
+#define AIM_PARAM(name, type, def, key, desc) + 1
+#include "aim_params.def"
+    ;
+#define AIM_PARAM(name, type, def, key, desc) \
+    static_assert(sizeof(type) == 4, "AimConfig tunable " #name " must be 4 bytes");
+#include "aim_params.def"
+}  // namespace aim_config_layout
+
+static_assert(aim_config_layout::kNumTunables == 19, "aim_params.def must have 19 entries");
+static_assert(sizeof(AimConfig) == 100, "AimConfig layout changed (GPU-uploaded struct)");
+static_assert(offsetof(AimConfig, alpha) == 0, "AimConfig layout changed");
+static_assert(offsetof(AimConfig, growing_memory) == 32, "AimConfig layout changed");
+static_assert(offsetof(AimConfig, max_step) == 72, "AimConfig layout changed");
+static_assert(offsetof(AimConfig, distance_stickiness_factor) == 76, "AimConfig layout changed");
+static_assert(offsetof(AimConfig, shoot_offset_y) == 96, "AimConfig layout changed");
+static_assert(std::is_standard_layout<AimConfig>::value, "AimConfig must be standard-layout");
+static_assert(std::is_trivially_copyable<AimConfig>::value, "AimConfig must be trivially copyable");
+}  // namespace gpa
