@@ -6,7 +6,6 @@
     "makcu_baudrate": 4000000,
     "conf_threshold": 0.15,
     "head_class_id": 1,
-    "max_detections": 100,
     "allowed_classes": [
         0,
         1
@@ -22,7 +21,6 @@
     "shoot_offset_x": 0.0,
     "shoot_offset_y": 0.0,
     "aim_max_step": 26.5,
-    "oneeuro_enabled": true,
     "max_inflight_frames": 1,
     "frame_credit_depth": 2,
     "mouse_min_interval_ms": 0,

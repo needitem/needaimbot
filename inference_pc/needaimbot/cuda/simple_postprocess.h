@@ -117,7 +117,7 @@ struct InferenceResult {
 // One-pass fused postprocess, a single one-block kernel launch:
 // 1) Decode YOLO output
 // 2) Target selection with IoU stickiness
-// 3) Nonlinear P movement calculation
+// 3) Hybrid-C aim movement calculation (pd_controller.cuh)
 // 4) Pack final InferenceResult (single D2H copy)
 cudaError_t postprocessYoloFusedGpu(
     const void* d_raw_output,      // Raw model output (FP32/FP16)

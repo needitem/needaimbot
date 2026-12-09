@@ -575,7 +575,7 @@ fusedPostprocessKernel(
     float raw_center_y;
     if (chosenTarget.classId == head_class_id) {
         // head keeps the raw formula: its aim point is already near the box
-        // centre, so there is nothing to recover (see aim_h_ema in AimConfig).
+        // centre, so there is nothing to recover (see gpa::kAimHEma).
         raw_center_y = chosenTarget.y1 + target_h * head_y_offset;
     } else {
         // Same point, quieter observation: y1 + k*h == cy + (k - 0.5)*h, but the
@@ -606,8 +606,7 @@ fusedPostprocessKernel(
     int emit_dx = 0, emit_dy = 0;
     computeAimMovement(raw_center_x, raw_center_y, screen_center_x, screen_center_y,
                         movement_scale_x, movement_scale_y, aim_config, d_aim_state,
-                        chosenTarget.classId, chosenTarget.confidence,
-                        emit_dx, emit_dy);
+                        chosenTarget.classId, emit_dx, emit_dy);
 
     d_inference_result->movement.dx = emit_dx;
     d_inference_result->movement.dy = emit_dy;

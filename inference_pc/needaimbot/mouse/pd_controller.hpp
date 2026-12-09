@@ -3,6 +3,11 @@
 // Hybrid-C aim controller host config: owns the CMA-ES-optimised gains and
 // user-facing config knobs, with JSON load/save/print.
 // The GPU-side algorithm lives in pd_controller.cuh.
+//
+// NOTE: the "pd_controller" file and namespace names are historical. They date
+// from the old P(D)/OneEuro controller, which was replaced by Hybrid-C (Smith
+// predictor + alpha-beta filter + biquad + SMC feedforward) in c450c0c. There is
+// no PD control law here any more; the names are kept only to avoid churn.
 
 #include <algorithm>
 #include <iostream>
@@ -70,8 +75,12 @@ public:
     }
 
     // Legacy compatibility: rightGpuConfig/thumbGpuConfig both return the same
-    // config since Hybrid-C uses a single gain set.
+    // config since Hybrid-C uses a single gain set (the old controller had
+    // separate right-click and thumb-button gain profiles). Migrate callers to
+    // gpuConfig() and then delete these.
+    [[deprecated("use gpuConfig()")]]
     gpa::AimConfig rightGpuConfig() const { return gpuConfig(); }
+    [[deprecated("use gpuConfig()")]]
     gpa::AimConfig thumbGpuConfig() const { return gpuConfig(); }
 
     void load(const nlohmann::json& j) {
