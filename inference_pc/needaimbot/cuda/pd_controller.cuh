@@ -67,7 +67,6 @@ __device__ __forceinline__ void computeAimMovement(
     const AimConfig& cfg,
     AimState* s,
     int target_class,
-    float detection_confidence,
     int& out_dx, int& out_dy)
 {
     const bool fresh_track = (s->has_track == 0);
@@ -83,8 +82,7 @@ __device__ __forceinline__ void computeAimMovement(
     const float zx = raw_center_x - screen_center_x - off_x;
     const float zy = raw_center_y - screen_center_y - off_y;
 
-    const bool valid = true;
-    const bool use_meas = valid && !class_changed;
+    const bool use_meas = !class_changed;
 
     // --- Delay bank update ---
     if (fresh_track) {

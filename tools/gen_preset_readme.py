@@ -26,7 +26,6 @@ ROWS = [
 ]
 SHARED = ["aim_alpha", "aim_beta", "aim_kp", "aim_geq", "aim_db",
           "aim_lead", "aim_max_step", "aim_w_biq",
-          "aim_h_ema", "class_switch_reject", "head_deprioritized",
           "config_version"]
 
 

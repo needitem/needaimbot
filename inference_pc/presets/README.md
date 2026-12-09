@@ -17,8 +17,7 @@
 
 ```
   aim_alpha=0.11  aim_beta=0.003  aim_kp=0.412  aim_geq=0.453  aim_db=1.228
-  aim_lead=0.832  aim_max_step=26.5  aim_w_biq=0.067  aim_h_ema=None
-  class_switch_reject=None  head_deprioritized=None  config_version=6
+  aim_lead=0.832  aim_max_step=26.5  aim_w_biq=0.067  config_version=6
 ```
 
 <!-- AUTO:END -->
