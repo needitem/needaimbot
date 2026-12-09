@@ -248,7 +248,7 @@ sim(4블록×60): 같은 게인에서 **스텝 오버슈트 -34%**, 획득40 -1.
 ## SYSTEM (threads / CPU affinity)
 | 키 | 기본 | 의미 |
 |---|---|---|
-| `realtime_threads_enabled` | true | 실시간 스케줄링 우선순위 사용. **2026-09-10: 실제 적용 범위를 설정과 일치시켰다.** 그전까지 UDP 수신 스레드와 GPU 완료 워커는 이 값과 무관하게 스스로 SCHED_FIFO 를 요청했다 — 즉 `false` 로 두어도 두 스레드는 그대로 실시간이었다. 이제 네 스레드 모두 이 스위치를 따른다. |
+| `realtime_threads_enabled` | true | 실시간 스케줄링 우선순위 사용. **2026-09-10: 실제 적용 범위를 설정과 일치시켰다.** 그전까지 UDP 수신 스레드와 GPU 완료 워커는 이 값과 무관하게 스스로 SCHED_FIFO 를 요청했다 — 즉 `false` 로 두어도 두 스레드는 그대로 실시간이었다. 이제 네 스레드 모두 이 스위치를 따른다. **2026-12-09: 권한이 없으면 무효(no-op).** SCHED_FIFO 는 CAP_SYS_NICE 또는 rtprio rlimit(`ulimit -r` > 0)이 있어야 허용된다. 일반 사용자로 `needaimbot.sh` 를 실행하면 EPERM 으로 거부되고 모든 스레드가 일반(CFS) 우선순위로 돈다 — 이전에는 이를 알리지 않았고, 이제 시작 시 `*** realtime_threads_enabled is ON but SCHED_FIFO was refused ... ***` 경고를 출력한다. 부여 방법: `sudo setcap cap_sys_nice+ep build/bin/Release/simple_inference`(재빌드 시 다시 필요) 또는 실행 셸에서 `sudo prlimit --rtprio=99 --pid $$` 후 실행(`/etc/security/limits.conf` 의 `rtprio` 항목도 가능). **주의 — RT 스로틀링:** `udp_busy_spin: true` 이면 수신 스레드가 잠들지 않는 SCHED_FIFO 스레드가 되어 커널 RT 대역폭 제한(`kernel.sched_rt_runtime_us`, 기본 950000 / 주기 1000000)에 걸린다. 즉 매 1초마다 ~50ms 수신이 멈춘다 — 지금(CFS)보다 훨씬 나쁘다. 이 경우 시작 시 경고를 출력한다. 해결책은 `sudo sysctl -w kernel.sched_rt_runtime_us=-1` 또는 `udp_busy_spin: false`. 단, 스로틀링을 완전히 끄면 격리되지 않은(isolcpus 아님) 코어에서 스핀하는 FIFO 스레드가 그 코어의 커널 스레드(kworker, ksoftirqd 등)를 굶길 수 있다. 권한 부여는 반드시 실제 2-PC 리그에서 검증한 뒤 적용할 것 — 가정하지 말 것. |
 | `cpu_affinity_enabled` | true | 스레드를 특정 코어에 고정. |
 | `affinity_core_main` | 5 | 메인(프레임 취득+제출) 루프 코어. |
 | `affinity_core_receive` | 7 | UDP 수신 스레드 코어. |

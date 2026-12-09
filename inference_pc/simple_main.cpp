@@ -273,8 +273,15 @@ int main(int argc, char* argv[]) {
     }
 
     cfg.print();
-    if (cfg.realtimeThreadsEnabled) {
-        applyRealtimeHint("simple-main", 4);
+    {
+        // The main thread's result speaks for every pipeline thread (same
+        // credentials), so report it once instead of each failing silently.
+        bool rtGranted = false;
+        int rtError = 0;
+        if (cfg.realtimeThreadsEnabled) {
+            rtGranted = applyRealtimeHint("simple-main", 4, &rtError);
+        }
+        reportRealtimeStatus(cfg.realtimeThreadsEnabled, rtGranted, cfg.udpBusySpin, rtError);
     }
     if (cfg.cpuAffinityEnabled) {
         pinThreadToCore(cfg.affinityCoreMain);

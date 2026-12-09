@@ -9,11 +9,19 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <iostream>
+#include <string>
 
 #ifndef _WIN32
 #include <pthread.h>
 #include <sched.h>
 #include <unistd.h>
+#endif
+#ifdef __linux__
+#include <sys/resource.h>
+#include <cerrno>
+#include <cstring>
+#include <fstream>
 #endif
 
 inline int64_t elapsedUs(std::chrono::steady_clock::time_point begin,
@@ -44,7 +52,12 @@ inline void pinThreadToCore(int core) {
 #endif
 }
 
-inline void applyRealtimeHint(const char* threadName, int priorityOffsetFromMax) {
+// Returns true only if the thread actually got SCHED_FIFO (or SCHED_RR).
+// Without CAP_SYS_NICE / an rtprio rlimit both requests fail with EPERM and the
+// thread silently stays on CFS, so the outcome is surfaced: return value plus
+// *errorOut (error code of the last attempt, 0 on success).
+inline bool applyRealtimeHint(const char* threadName, int priorityOffsetFromMax,
+                              int* errorOut = nullptr) {
 #ifdef __linux__
     if (threadName && threadName[0] != '\0') {
         pthread_setname_np(pthread_self(), threadName);
@@ -52,16 +65,87 @@ inline void applyRealtimeHint(const char* threadName, int priorityOffsetFromMax)
 
     const int maxPriority = sched_get_priority_max(SCHED_FIFO);
     const int minPriority = sched_get_priority_min(SCHED_FIFO);
-    if (maxPriority < 0 || minPriority < 0) return;
+    if (maxPriority < 0 || minPriority < 0) {
+        if (errorOut) *errorOut = errno;
+        return false;
+    }
 
     sched_param param{};
     param.sched_priority = std::clamp(maxPriority - priorityOffsetFromMax, minPriority, maxPriority);
-    if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &param) != 0) {
-        pthread_setschedparam(pthread_self(), SCHED_RR, &param);
+    int rc = pthread_setschedparam(pthread_self(), SCHED_FIFO, &param);
+    if (rc != 0) {
+        rc = pthread_setschedparam(pthread_self(), SCHED_RR, &param);
     }
+    if (errorOut) *errorOut = rc;
+    return rc == 0;
 #else
     (void)threadName;
     (void)priorityOffsetFromMax;
+    if (errorOut) *errorOut = 0;
+    return false;
+#endif
+}
+
+#ifdef __linux__
+// Reads a single integer from a /proc file; false if missing or unparsable.
+inline bool readProcLongLong(const char* path, long long& out) {
+    std::ifstream f(path);
+    return static_cast<bool>(f >> out);
+}
+#endif
+
+// One-shot startup report of whether realtime scheduling is really in effect.
+// Every pipeline thread requests RT the same way with the same credentials, so
+// the main thread's result stands for all of them: one warning per process.
+// Silence is how "realtime_threads_enabled: true" ran as plain CFS unnoticed.
+inline void reportRealtimeStatus(bool rtRequested, bool rtGranted, bool busySpinReceive,
+                                 int rtError = 0) {
+#ifdef __linux__
+    if (!rtRequested) return;
+
+    if (!rtGranted) {
+        std::string rtprio = "unknown";
+        rlimit rl{};
+        if (getrlimit(RLIMIT_RTPRIO, &rl) == 0) {
+            rtprio = rl.rlim_cur == RLIM_INFINITY ? std::string("unlimited")
+                                                  : std::to_string(rl.rlim_cur);
+        }
+        std::cerr << "\n*** realtime_threads_enabled is ON but SCHED_FIFO was refused ("
+                  << std::strerror(rtError) << ", RLIMIT_RTPRIO=" << rtprio << ").\n"
+                  << "*** ALL pipeline threads are running as normal-priority (CFS) threads.\n"
+                  << "*** Remedy: grant CAP_SYS_NICE (sudo setcap cap_sys_nice+ep <binary>) or an rtprio\n"
+                  << "*** rlimit (sudo prlimit --rtprio=99 --pid $$ in the launching shell, before starting).\n"
+                  << "*** Read the RT-throttling caveat in CONFIG_REFERENCE.md first. ***"
+                  << std::endl;
+        return;
+    }
+
+    // A SCHED_FIFO thread that never sleeps (busy-spin receive) hits the kernel's
+    // RT bandwidth limit and is parked for (period - runtime) of every period:
+    // a periodic multi-ms receive stall, worse than running on plain CFS.
+    long long runtimeUs = 0;
+    long long periodUs = 0;
+    if (busySpinReceive &&
+        readProcLongLong("/proc/sys/kernel/sched_rt_runtime_us", runtimeUs) &&
+        readProcLongLong("/proc/sys/kernel/sched_rt_period_us", periodUs) &&
+        runtimeUs >= 0 && periodUs > 0 && runtimeUs < periodUs) {
+        const double stallMs = static_cast<double>(periodUs - runtimeUs) / 1000.0;
+        const double periodMs = static_cast<double>(periodUs) / 1000.0;
+        std::cerr << "\n*** Realtime threads ON with udp_busy_spin: the spinning SCHED_FIFO receive thread\n"
+                  << "*** will be RT-throttled (sched_rt_runtime_us=" << runtimeUs
+                  << ", sched_rt_period_us=" << periodUs << ") -> ~" << stallMs
+                  << " ms receive stall every " << periodMs << " ms.\n"
+                  << "*** Fix: sudo sysctl -w kernel.sched_rt_runtime_us=-1, or set udp_busy_spin: false.\n"
+                  << "*** See CONFIG_REFERENCE.md (realtime_threads_enabled). ***" << std::endl;
+        return;
+    }
+
+    std::cout << "[RT] Realtime scheduling active (SCHED_FIFO granted)." << std::endl;
+#else
+    (void)rtRequested;
+    (void)rtGranted;
+    (void)busySpinReceive;
+    (void)rtError;
 #endif
 }
 
