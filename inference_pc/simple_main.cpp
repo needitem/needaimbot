@@ -9,7 +9,6 @@
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <csignal>
 #include <cstdint>
 #include <filesystem>
@@ -57,8 +56,6 @@ struct CallbackContext {
     MakcuConnection* makcu;
     UDPCapture* udpCapture;
     controller::MouseController* controller = nullptr;
-    std::condition_variable* pipelineCv = nullptr;
-    std::mutex* pipelineCvMutex = nullptr;
 
     // Cached config values (lock-free, no pointer chasing)
     bool forceAimOn = false;
@@ -131,29 +128,19 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
             if (completedBuffer >= 0 && ctx->udpCapture) {
                 ctx->udpCapture->ReleaseFrame(completedBuffer);
             }
-            auto markReleased = [&]() {
-                ticket->bufferIndex = -1;
-                ticket->submitTime = Clock::time_point{};
-                ticket->captureUnixMicros = 0;
-                ticket->busy.store(false, std::memory_order_release);
-            };
-            if (ctx->pipelineCv && ctx->pipelineCvMutex) {
-                {
-                    std::lock_guard<std::mutex> lock(*ctx->pipelineCvMutex);
-                    markReleased();
-                }
-                ctx->pipelineCv->notify_one();
-            } else {
-                markReleased();
-            }
-            // The next-frame kick is NOT done here: at this point the worker has
-            // not yet released this frame's inference slot / in-flight counter
-            // (that happens after this callback returns), so a resubmit from
-            // inside the callback would be rejected at max in-flight and drop the
-            // newest frame. The kick is instead driven by SimpleInference's
-            // post-completion hook, which runs after that teardown. The
-            // pipelineCv notify above remains the fallback that wakes the main
-            // loop.
+            ticket->bufferIndex = -1;
+            ticket->submitTime = Clock::time_point{};
+            ticket->captureUnixMicros = 0;
+            ticket->busy.store(false, std::memory_order_release);
+            // The next-frame kick is NOT done here, and nothing here wakes the
+            // main loop either: at this point the worker has not yet released
+            // this frame's inference slot / in-flight counter (that happens after
+            // this callback returns), so a submit started now - from this thread
+            // or from a woken main thread - would pass the ticket check, consume
+            // the newest frame, have runInferenceWithCallback refuse it at max
+            // in-flight, and drop it. The kick is driven by SimpleInference's
+            // post-completion hook, which runs after that teardown; the main
+            // loop's 1ms tick is only the fallback.
         }
     } ticketReleaser{ticket, ctx};
 
@@ -389,10 +376,6 @@ int main(int argc, char* argv[]) {
     callbackCtx.makcu = &makcu;
     callbackCtx.udpCapture = &udpCapture;
     callbackCtx.controller = &movementController;
-    std::condition_variable pipelineCv;
-    std::mutex pipelineCvMutex;
-    callbackCtx.pipelineCv = &pipelineCv;
-    callbackCtx.pipelineCvMutex = &pipelineCvMutex;
     callbackCtx.initFromConfig(cfg);  // Cache config values (lock-free)
 
     // Calibration logger (opt-in). Owns the record buffer; dumps CSV on exit.
@@ -531,6 +514,13 @@ int main(int argc, char* argv[]) {
     // can take hundreds of ms) never stalls the socket; main-thread call sites
     // may block briefly since only they, not the receive thread, wait on it.
     std::mutex submitMutex;
+    // Lock handoff for submitMutex. A submit that loses the try_lock sets this,
+    // and whoever holds the lock re-runs the submit after unlocking, so a frame
+    // that arrived while the lock was busy goes to the GPU as soon as the holder
+    // leaves instead of waiting for the next tick or network frame. seq_cst on
+    // both sides: it is a store-then-retry-lock vs unlock-then-check handshake,
+    // so either the loser's retry gets the lock or the holder sees the flag.
+    std::atomic<bool> submitRetryRequested{false};
     // Set by trySubmitLatestFrame (recv thread or drain) when a frame's shape
     // has no captured CUDA graph and the GPU is idle. Packed (width<<32|height).
     // The main loop performs the actual (slow) capture, never the recv thread.
@@ -596,21 +586,22 @@ int main(int argc, char* argv[]) {
         return false;
     };
 
-    // Attempts to submit exactly one frame (the newest available) to inference.
-    // Called from two places:
+    // trySubmitLatestFrame (below) attempts to submit exactly one frame (the
+    // newest available) to inference. Called from three places:
     //  (a) UDPCapture's receive thread, via the frame-ready callback, the
     //      instant a new frame is published - the hot path (network -> GPU
     //      submit with no extra hop).
-    //  (b) the main loop's periodic 1ms drain, to pick up a frame that arrived
-    //      while the pipeline was full or while this function lost the
-    //      submitMutex race (see below).
+    //  (b) the GPU completion worker's post-completion hook, once a finished
+    //      frame's slot is free - the hot path when a frame waited for the GPU.
+    //  (c) the main loop's periodic 1ms drain - a fallback, and the only caller
+    //      that may do slow work.
     // Never blocks: submitMutex is only try-locked and AcquireFramePinned is
     // called with timeoutMs=0. This is required for (a): the receive thread
     // must keep draining the socket and must never wait on GPU work or on a
     // lock a slow main-thread operation might be holding (CUDA graph capture
-    // can take hundreds of ms). A frame this function can't claim right now is
-    // never lost - UDPCapture's buffers are newest-wins, so the next call (from
-    // either caller) simply picks up whatever is newest at that time.
+    // can take hundreds of ms). A caller that loses the try_lock hands its
+    // attempt to the lock holder via submitRetryRequested, and UDPCapture's
+    // buffers are newest-wins, so a frame is neither stranded nor lost.
     // Keep-warm state for inference gating. Written/read only inside
     // trySubmitLatestFrame (and its two gate sites), which is serialized by
     // submitMutex, so no atomics needed. shouldInfer() returns whether to run
@@ -643,23 +634,9 @@ int main(int argc, char* argv[]) {
     // loop's drain call: the debug dump used to run inline on the RECEIVE thread,
     // where a full-image read out of write-combined memory plus a BMP write stops
     // the socket being drained for as long as it takes.
-    auto trySubmitLatestFrame = [&](bool allowSlowWork) {
-        // Refuse new GPU submissions once shutdown has begun. This is called
-        // from the receive thread (via the frame-ready callback), which keeps
-        // running until udpCapture.StopCapture() joins it - strictly after the
-        // main loop's own `while (g_running)` has already exited. Without this
-        // check, a frame arriving in that window could launch new GPU work
-        // referencing stack-local state (callbackTickets, callbackCtx) that is
-        // about to be destroyed, after the shutdown path's one-time
-        // cudaStreamSynchronize has already run (see the code near main's
-        // `return`, which stops capture - and thus this callback - before that
-        // sync for exactly this reason).
-        if (!g_running.load(std::memory_order_relaxed)) return;
-
-        std::unique_lock<std::mutex> lock(submitMutex, std::try_to_lock);
-        if (!lock.owns_lock()) return;  // Contended; the next frame/tick retries.
-
-        if (busyCallbackTicketCount() >= maxPipelineInFlight) return;  // Full; drained on the next slot-free notify.
+    // One submit attempt. Caller holds submitMutex (see trySubmitLatestFrame).
+    auto submitLatestFrameLocked = [&](bool allowSlowWork) {
+        if (busyCallbackTicketCount() >= maxPipelineInFlight) return;  // Full; the post-completion hook resubmits.
 
         // Only pull a frame into the inference pipeline while actively aiming
         // (or within the keep-warm tail) - otherwise leave it in UDPCapture's
@@ -667,7 +644,16 @@ int main(int argc, char* argv[]) {
         const uint8_t idleButtonMask = makcu.buttonMask();
         if (!shouldInfer(cfg.forceAimOn || controller::maskAiming(idleButtonMask))) return;
 
-        requestFrameCredits();
+        // Top up the sender's credits on every exit from here on, but only after
+        // the GPU launch: on the receive thread's path the sendto() syscall used
+        // to sit between frame arrival and launch, and it carried a min-frame-id
+        // barrier one frame stale because the acquire below had not run yet.
+        // Runs before the caller unlocks submitMutex, which guards
+        // creditSentWindow and nextCreditMinFrameId.
+        struct CreditOnExit {
+            decltype(requestFrameCredits)& send;
+            ~CreditOnExit() { send(); }
+        } creditOnExit{requestFrameCredits};
 
         void* pinnedRgbData = nullptr;
         unsigned int width = 0, height = 0;
@@ -974,6 +960,43 @@ int main(int argc, char* argv[]) {
         // On success, buffer is released by callback after GPU work completes.
     };
 
+    auto trySubmitLatestFrame = [&](bool allowSlowWork) {
+        do {
+            // Refuse new GPU submissions once shutdown has begun. This is called
+            // from the receive thread (via the frame-ready callback), which keeps
+            // running until udpCapture.StopCapture() joins it - strictly after the
+            // main loop's own `while (g_running)` has already exited. Without this
+            // check, a frame arriving in that window could launch new GPU work
+            // referencing stack-local state (callbackTickets, callbackCtx) that is
+            // about to be destroyed, after the shutdown path's one-time
+            // cudaStreamSynchronize has already run (see the code near main's
+            // `return`, which stops capture - and thus this callback - before that
+            // sync for exactly this reason). Re-checked on every handoff pass.
+            if (!g_running.load(std::memory_order_relaxed)) return;
+            {
+                std::unique_lock<std::mutex> lock(submitMutex, std::try_to_lock);
+                if (!lock.owns_lock()) {
+                    // Hand the attempt to the holder, then retry once: it may have
+                    // unlocked and checked the flag before our store landed.
+                    submitRetryRequested.store(true);
+                    if (!lock.try_lock()) return;
+                    // Our own attempt below covers every request made so far.
+                    submitRetryRequested.exchange(false);
+                }
+                submitLatestFrameLocked(allowSlowWork);
+            }
+            // Bounded: the flag is only set by a caller that lost the try_lock
+            // while we held it, i.e. at most once per frame arrival, completion
+            // or tick.
+        } while (submitRetryRequested.exchange(false));
+    };
+    // For main-thread sections that hold submitMutex for something other than a
+    // submit: call once the lock is released, so a submit handed off meanwhile
+    // runs now rather than on the next tick.
+    auto runHandedOffSubmit = [&]() {
+        if (submitRetryRequested.exchange(false)) trySubmitLatestFrame(/*allowSlowWork=*/false);
+    };
+
     // Let the GPU-completion worker kick the next submit directly, once it has
     // released the finished frame's slot and in-flight counter (see
     // SimpleInference::setPostCompletionHook). This removes the wait for the main
@@ -1015,13 +1038,10 @@ int main(int argc, char* argv[]) {
             lastInject = Clock::now();
         }
 
-        // Tick: wait briefly for a pipeline slot to free (the completion
-        // callback notifies pipelineCv when a ticket is released) or simply
-        // time out. Either way, fall through to drain below.
-        {
-            std::unique_lock<std::mutex> lock(pipelineCvMutex);
-            pipelineCv.wait_for(lock, std::chrono::milliseconds(1));
-        }
+        // Tick. Submission is driven by the receive thread and the
+        // post-completion hook; this loop is only the fallback drain plus
+        // housekeeping, so a plain sleep is enough and nothing wakes it per frame.
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
         // Keep the game<->inference clock offset fresh. Self-throttled to ~10/s,
         // so calling it every ~1ms tick is cheap (~400 B/s).
@@ -1037,10 +1057,10 @@ int main(int argc, char* argv[]) {
             udpCapture.SendClockSyncPing();
         }
 
-        // Drain path: the hot path is the receive thread's frame-ready callback
-        // (see trySubmitLatestFrame's comment); this call only matters when
-        // that callback found the pipeline full, lost the submitMutex race, or
-        // no frames are arriving other than this 1ms heartbeat.
+        // Drain path: the hot paths are the receive thread's frame-ready callback
+        // and the post-completion hook (see trySubmitLatestFrame's comment); this
+        // call is the fallback for anything they missed, and the only path that
+        // may do slow work (debug dump).
         trySubmitLatestFrame(/*allowSlowWork=*/true);
 
         // A frame in trySubmitLatestFrame found no CUDA graph captured for its
@@ -1077,6 +1097,9 @@ int main(int argc, char* argv[]) {
                 pendingCaptureShape.store(packedShape, std::memory_order_relaxed);
             }
         }
+        // Frames that arrived during the drain/capture were handed to us; submit
+        // the newest now rather than on the next tick or network frame.
+        runHandedOffSubmit();
 
         const auto now = std::chrono::steady_clock::now();
 
@@ -1148,6 +1171,9 @@ int main(int argc, char* argv[]) {
                 }
             }
         }
+        // Idle pre-capture can hold submitMutex for a whole graph capture and the
+        // debug dump for a 16ms acquire wait; hand off as after the capture above.
+        runHandedOffSubmit();
 
         // Stats every interval (using atomic g_frameCount from callbacks, plus
         // the window counters/perfWindow above - those are only ever touched
@@ -1173,6 +1199,9 @@ int main(int argc, char* argv[]) {
                 creditSentWindow = 0;
                 perfWindow.reset();
             }
+            // Held for well under a microsecond, but a submit that lost the race
+            // to it would otherwise wait for the next tick.
+            runHandedOffSubmit();
 
             int completedFrames = g_frameCount.exchange(0, std::memory_order_relaxed);  // Atomic read and reset
             const auto launchStats = inference.takeLaunchStats();
@@ -1304,8 +1333,8 @@ int main(int argc, char* argv[]) {
     udpCapture.StopCapture();
 
     // Drain the GPU **and** the host side of the pipeline before the stack-local
-    // callback state (callbackTickets, callbackCtx, pipelineCv, the mutex behind
-    // it) goes out of scope. cudaStreamSynchronize alone was not enough: the
+    // callback state (callbackTickets, callbackCtx) goes out of scope.
+    // cudaStreamSynchronize alone was not enough: the
     // completion callback and the post-completion hook run on SimpleInference's
     // worker thread AFTER the stream drains, and that thread is only joined much
     // later, in the destructor - so main could return, unwind this frame, and
@@ -1316,7 +1345,7 @@ int main(int argc, char* argv[]) {
 
     if (!pipelineDrained) {
         // The wait timed out, so a callback may still be running against
-        // callbackTickets / callbackCtx / pipelineCv. Returning normally would
+        // callbackTickets / callbackCtx. Returning normally would
         // unwind this frame and destroy exactly those objects underneath it, and
         // there is no way to cancel a callback that is already in progress. The
         // only honest option left is to stop the process without unwinding: no
