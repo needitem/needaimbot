@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <cstring>
+#include <type_traits>
 #include <exception>
 #include <vector>
 #include <algorithm>
@@ -545,28 +546,12 @@ inline bool nearlyEqual(float a, float b) {
     return std::fabs(a - b) <= kGraphParamEpsilon;
 }
 
-inline bool aimConfigNearlyEqual(const AimConfig& a, const AimConfig& b) {
-    return nearlyEqual(a.kp_x, b.kp_x) &&
-           nearlyEqual(a.kp_y, b.kp_y) &&
-           nearlyEqual(a.p_softness_x, b.p_softness_x) &&
-           nearlyEqual(a.p_softness_y, b.p_softness_y) &&
-           nearlyEqual(a.kd_x, b.kd_x) &&
-           nearlyEqual(a.kd_y, b.kd_y) &&
-           nearlyEqual(a.max_step, b.max_step) &&
-           nearlyEqual(a.distance_stickiness_factor, b.distance_stickiness_factor) &&
-           (a.track_persistence_frames == b.track_persistence_frames) &&
-           nearlyEqual(a.deadtime_frames, b.deadtime_frames) &&
-           nearlyEqual(a.ff_gain, b.ff_gain) &&
-           nearlyEqual(a.predict_frames, b.predict_frames) &&
-           nearlyEqual(a.aim_y_scale, b.aim_y_scale) &&
-           nearlyEqual(a.oneeuro_min_cutoff, b.oneeuro_min_cutoff) &&
-           nearlyEqual(a.oneeuro_beta, b.oneeuro_beta) &&
-           nearlyEqual(a.shoot_offset_x, b.shoot_offset_x) &&
-           nearlyEqual(a.shoot_offset_y, b.shoot_offset_y) &&
-           // Not a tuning value but a per-frame gate: missing it here would skip
-           // the upload on the frame aiming starts or stops, and the GPU would
-           // keep emitting (or keep suppressing) for one more frame.
-           nearlyEqual(a.aim_output_enabled, b.aim_output_enabled);
+// Bytewise so a newly added AimConfig field can never be silently left out of
+// the upload-skip check (which once missed sem/jcad/pags_enabled). AimConfig is
+// all 4-byte float/int fields with no padding; an exact-equality skip is fine.
+static_assert(std::is_trivially_copyable<AimConfig>::value, "AimConfig must be memcmp-able");
+inline bool aimConfigEqual(const AimConfig& a, const AimConfig& b) {
+    return std::memcmp(&a, &b, sizeof(AimConfig)) == 0;
 }
 
 cudaGraphNode_t findGraphH2DMemcpyNode(cudaGraph_t graph, const void* dst, size_t bytes) {
@@ -718,7 +703,8 @@ void SimpleInference::releaseAllResources() {
 
     // Free pinned host memory
     if (m_h_rawPinned) { cudaFreeHost(m_h_rawPinned); m_h_rawPinned = nullptr; }
-    if (m_h_srcPtrStage) { cudaFreeHost(m_h_srcPtrStage); m_h_srcPtrStage = nullptr; }
+    if (m_h_slotInputs) { cudaFreeHost(m_h_slotInputs); m_h_slotInputs = nullptr; }
+    m_d_slotInputs = nullptr;  // alias of m_h_slotInputs, not a separate allocation
     if (m_h_aimConfigStage) { cudaFreeHost(m_h_aimConfigStage); m_h_aimConfigStage = nullptr; }
 
     if (m_stream) { cudaStreamDestroy(m_stream); m_stream = nullptr; }
@@ -970,9 +956,8 @@ bool SimpleInference::loadEngine(const std::string& enginePath) {
     if (err != cudaSuccess) return failCuda("cudaMalloc(model output)", err);
 
     // Source-pointer indirection cell (see m_d_srcPtr). Seed it with the H2D
-    // staging buffer so warmup and the discrete-GPU path read m_d_rawInput; on
-    // Tegra it is overwritten per frame with the current receive buffer's device
-    // pointer (no H2D copy).
+    // staging buffer so warmup and the discrete-GPU path read m_d_rawInput. On
+    // Tegra, frames read the per-slot mapped cells instead (see SlotInputs).
     err = cudaMalloc(&m_d_srcPtr, sizeof(void*));
     if (err != cudaSuccess) return failCuda("cudaMalloc(source pointer cell)", err);
     err = cudaMemcpy(m_d_srcPtr, &m_d_rawInput, sizeof(void*), cudaMemcpyHostToDevice);
@@ -994,16 +979,26 @@ bool SimpleInference::loadEngine(const std::string& enginePath) {
     // Allocate pinned host memory for RGB input.
     err = cudaMallocHost(&m_h_rawPinned, rawInputSize);
     if (err != cudaSuccess) return failCuda("cudaMallocHost(raw pinned input)", err);
-    // Pinned staging for the per-frame source pointer and AimConfig H2D copies.
-    // These are issued from the receive thread, which must not block: a pageable
-    // source can make cudaMemcpyAsync stage and synchronize.
-    err = cudaMallocHost(&m_h_srcPtrStage, sizeof(void*) * kMaxCallbacksInFlight);
-    if (err != cudaSuccess) return failCuda("cudaMallocHost(source pointer staging)", err);
-    std::memset(m_h_srcPtrStage, 0, sizeof(void*) * kMaxCallbacksInFlight);
+    // Pinned staging for the per-frame AimConfig H2D copy (dGPU path). Issued from
+    // the receive thread, which must not block: a pageable source can make
+    // cudaMemcpyAsync stage and synchronize.
     err = cudaMallocHost(&m_h_aimConfigStage, sizeof(AimConfig) * kMaxCallbacksInFlight);
     if (err != cudaSuccess) return failCuda("cudaMallocHost(aim config staging)", err);
     for (int i = 0; i < kMaxCallbacksInFlight; ++i) {
         m_h_aimConfigStage[i] = AimConfig{};
+    }
+    if (m_zeroCopy) {
+        // Per-slot mapped input cells (see SlotInputs). Seeded with a valid source
+        // so no cell ever holds a garbage pointer.
+        err = cudaHostAlloc(&m_h_slotInputs, sizeof(SlotInputs) * kMaxCallbacksInFlight,
+                            cudaHostAllocMapped);
+        if (err != cudaSuccess) return failCuda("cudaHostAlloc(slot input cells)", err);
+        err = cudaHostGetDevicePointer(&m_d_slotInputs, m_h_slotInputs, 0);
+        if (err != cudaSuccess) return failCuda("cudaHostGetDevicePointer(slot input cells)", err);
+        for (int i = 0; i < kMaxCallbacksInFlight; ++i) {
+            m_h_slotInputs[i].src = static_cast<const uint8_t*>(m_d_rawInput);
+            m_h_slotInputs[i].aim = AimConfig{};
+        }
     }
 
     // Allocate result buffers per callback slot.
@@ -1108,6 +1103,16 @@ const uint8_t* SimpleInference::pinnedDevicePtr(void* hostPtr) {
     return static_cast<const uint8_t*>(devPtr);
 }
 
+const uint8_t* const* SimpleInference::srcCellFor(int slot) const {
+    if (m_zeroCopy) return &m_d_slotInputs[slot].src;
+    return reinterpret_cast<const uint8_t* const*>(m_d_srcPtr);
+}
+
+const AimConfig* SimpleInference::aimCellFor(int slot) const {
+    if (m_zeroCopy) return &m_d_slotInputs[slot].aim;
+    return m_d_runtimeAimConfig;
+}
+
 // Pipeline without H2D transfer - for CUDA Graph capture
 bool SimpleInference::executeFusedPipelinePostH2D(int width, int height,
                                                   float confThreshold, int headClassId,
@@ -1135,9 +1140,9 @@ bool SimpleInference::executeFusedPipelinePostH2D(int width, int height,
     if (m_stageTimingEnabled) recordStageEvent(m_stageEvtPostH2D[slotIdx]);
 
     // GPU preprocessing (RGB/BGRA + optional resize). Reads the source pointer
-    // from m_d_srcPtr (the current receive buffer on Tegra, or m_d_rawInput on dGPU).
+    // from the slot's src cell (the frame buffer on Tegra, m_d_rawInput on dGPU).
     cudaError_t preprocessErr = cuda_preprocessing(
-        reinterpret_cast<const uint8_t* const*>(m_d_srcPtr), m_d_chwInput,
+        srcCellFor(resultSlot), m_d_chwInput,
         width, height, m_inputW, m_inputH, m_inputFP16, m_stream, m_currentBytesPerPixel
     );
     if (preprocessErr != cudaSuccess) {
@@ -1174,7 +1179,7 @@ bool SimpleInference::executeFusedPipelinePostH2D(int width, int height,
         m_crosshairX, m_crosshairY,
         static_cast<float>(width) / static_cast<float>(m_inputW),
         static_cast<float>(height) / static_cast<float>(m_inputH),
-        headClassId, m_d_runtimeAimConfig,
+        headClassId, aimCellFor(resultSlot),
         iouThreshold, headYOffset, bodyYOffset,
         m_d_selectedTarget, m_d_aimState,
         dResultSlot,
@@ -1216,13 +1221,12 @@ bool SimpleInference::executeFusedPipeline(void* rawInput, int width, int height
     }
 
     if (m_zeroCopy) {
-        // Zero-copy: repoint the preprocess source cell at the frame's mapped
-        // device pointer instead of copying the frame. An 8-byte pointer update
-        // replaces the ~1.2MB H2D. Falls back to a real H2D if this particular
-        // buffer turns out not to be device-mappable.
+        // Zero-copy: point the slot's mapped src cell at the frame's device alias
+        // instead of copying the frame (plain host store, no stream op). Falls
+        // back to a real H2D if this buffer turns out not to be device-mappable.
         const uint8_t* dev = pinnedDevicePtr(rawInput);
         if (dev) {
-            m_h_srcPtrStage[slotIdx] = const_cast<uint8_t*>(dev);
+            m_h_slotInputs[slotIdx].src = dev;
         } else {
             cudaError_t h2dErr = cudaMemcpyAsync(m_d_rawInput, rawInput, rawSize,
                                                  cudaMemcpyHostToDevice, m_stream);
@@ -1231,14 +1235,7 @@ bool SimpleInference::executeFusedPipeline(void* rawInput, int width, int height
                           << cudaGetErrorString(h2dErr) << std::endl;
                 return false;
             }
-            m_h_srcPtrStage[slotIdx] = m_d_rawInput;
-        }
-        cudaError_t ptrErr = cudaMemcpyAsync(m_d_srcPtr, &m_h_srcPtrStage[slotIdx],
-                                             sizeof(void*), cudaMemcpyHostToDevice, m_stream);
-        if (ptrErr != cudaSuccess) {
-            std::cerr << "[SimpleInference] cudaMemcpyAsync(src ptr) failed: "
-                      << cudaGetErrorString(ptrErr) << std::endl;
-            return false;
+            m_h_slotInputs[slotIdx].src = static_cast<const uint8_t*>(m_d_rawInput);
         }
     } else {
         // Discrete GPU: H2D into the staging buffer. m_d_srcPtr already points at
@@ -1349,13 +1346,20 @@ void SimpleInference::recordStageEvent(cudaEvent_t evt) {
 
 bool SimpleInference::uploadRuntimeAimConfig(const AimConfig& aimConfig, int stageSlot,
                                              bool force) {
-    if (!m_d_runtimeAimConfig || !m_h_aimConfigStage) return false;
-    if (!force && m_hasEnqueuedRuntimeAimConfig &&
-        aimConfigNearlyEqual(aimConfig, m_enqueuedRuntimeAimConfig)) {
+    if (stageSlot < 0 || stageSlot >= kMaxCallbacksInFlight) stageSlot = 0;
+    if (m_zeroCopy) {
+        // The slot's own mapped cell: a plain store, always (cheaper than comparing).
+        if (!m_h_slotInputs) return false;
+        m_h_slotInputs[stageSlot].aim = aimConfig;
         return true;
     }
 
-    if (stageSlot < 0 || stageSlot >= kMaxCallbacksInFlight) stageSlot = 0;
+    if (!m_d_runtimeAimConfig || !m_h_aimConfigStage) return false;
+    if (!force && m_hasEnqueuedRuntimeAimConfig &&
+        aimConfigEqual(aimConfig, m_enqueuedRuntimeAimConfig)) {
+        return true;
+    }
+
     // Stage through PINNED memory, per slot. The caller's AimConfig is a stack
     // local on the receive thread; copying it asynchronously from pageable memory
     // can stage through a driver buffer and block, and per-slot staging keeps a
@@ -1549,8 +1553,8 @@ bool SimpleInference::ensureRawInputCapacity(size_t requiredBytes) {
     // Re-seed the preprocess source cell: it still holds the OLD (now freed)
     // m_d_rawInput. On the discrete-GPU path the cell is a constant alias of
     // m_d_rawInput, so leaving it stale would make the preprocess read freed
-    // memory. (On Tegra the cell is overwritten per frame, but re-seeding is
-    // harmless.) Safe to do synchronously: the stream was drained above and no
+    // memory. (On Tegra frames use the per-slot cells; this one only serves
+    // warmup.) Safe to do synchronously: the stream was drained above and no
     // callbacks are in flight.
     if (m_d_srcPtr) {
         cudaMemcpy(m_d_srcPtr, &m_d_rawInput, sizeof(void*), cudaMemcpyHostToDevice);
@@ -1604,6 +1608,15 @@ bool SimpleInference::captureFullGraphForShape(int sourceWidth, int sourceHeight
     if (!uploadRuntimeAimConfig(aimConfig, /*stageSlot=*/0, paramsChanged)) {
         return false;
     }
+    if (m_zeroCopy) {
+        // Each slot's graph bakes its own cell addresses; give every cell sane
+        // contents (m_d_rawInput may also have just been reallocated). Safe: no
+        // slot is in flight.
+        for (int i = 0; i < kMaxCallbacksInFlight; ++i) {
+            m_h_slotInputs[i].src = static_cast<const uint8_t*>(m_d_rawInput);
+            m_h_slotInputs[i].aim = aimConfig;
+        }
+    }
 
     const int bucketIndex = pickBucketForCapture(sourceWidth, sourceHeight);
     if (bucketIndex < 0) {
@@ -1655,8 +1668,8 @@ bool SimpleInference::captureFullGraphForShape(int sourceWidth, int sourceHeight
 
         // dGPU: capture the frame H2D into the graph (its source pointer is
         // patched per frame at launch). Tegra zero-copy: no H2D in the graph -
-        // the preprocess reads the receive buffer directly and the source cell is
-        // updated on the stream just before each launch.
+        // the preprocess reads the receive buffer directly through the slot's
+        // mapped src cell, written by the host just before each launch.
         if (!m_zeroCopy) {
             err = cudaMemcpyAsync(m_d_rawInput, m_h_rawPinned, rawSize,
                                   cudaMemcpyHostToDevice, m_stream);
@@ -1705,7 +1718,7 @@ bool SimpleInference::captureFullGraphForShape(int sourceWidth, int sourceHeight
         bucket.rawSizes[slotIdx] = rawSize;
         if (m_zeroCopy) {
             // No H2D node exists in the zero-copy graph; the per-frame source is
-            // supplied via the m_d_srcPtr cell updated before each launch.
+            // supplied via the slot's mapped src cell written before each launch.
             bucket.h2dNodes[slotIdx] = nullptr;
         } else {
             bucket.h2dNodes[slotIdx] = findGraphH2DMemcpyNode(bucket.graphs[slotIdx], m_d_rawInput, rawSize);
@@ -1980,8 +1993,8 @@ bool SimpleInference::runInferenceWithCallback(void* pinnedData, int width, int 
 
     if (canUseGraph) {
         // Prepare the per-frame source before launching the graph.
-        // - Tegra zero-copy: update the m_d_srcPtr cell with the frame's mapped
-        //   device pointer (an 8-byte stream copy; no H2D node exists).
+        // - Tegra zero-copy: store the frame's device alias into the slot's mapped
+        //   src cell (plain host store; no H2D node or stream copy).
         // - dGPU: patch the captured H2D memcpy node's source host pointer.
         cudaError_t err = cudaSuccess;
         if (m_zeroCopy) {
@@ -1989,10 +2002,7 @@ bool SimpleInference::runInferenceWithCallback(void* pinnedData, int width, int 
             if (!dev) {
                 err = cudaErrorInvalidValue;  // force the standard-path fallback below
             } else {
-                m_h_srcPtrStage[static_cast<size_t>(callbackSlot)] = const_cast<uint8_t*>(dev);
-                err = cudaMemcpyAsync(m_d_srcPtr,
-                                      &m_h_srcPtrStage[static_cast<size_t>(callbackSlot)],
-                                      sizeof(void*), cudaMemcpyHostToDevice, m_stream);
+                m_h_slotInputs[static_cast<size_t>(callbackSlot)].src = dev;
             }
         } else {
             err = cudaGraphExecMemcpyNodeSetParams1D(
