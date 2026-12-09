@@ -190,18 +190,32 @@ private:
     // read directly by the preprocess kernel and the result is written straight
     // into mapped pinned memory, eliminating the per-frame H2D and D2H copies.
     bool m_zeroCopy = false;
-    // Device cell holding the current preprocess source pointer. The preprocess
-    // kernel reads *m_d_srcPtr, so the graph bakes a STABLE cell address while the
-    // actual source can change per frame (Tegra: the frame's device pointer;
-    // dGPU: the constant m_d_rawInput). This keeps H2D out of the graph on Tegra.
+    // Device cell holding the preprocess source pointer. The preprocess kernel
+    // reads *cell, so the graph bakes a STABLE cell address while the source can
+    // change. dGPU: this shared cell always holds m_d_rawInput. Tegra: used only
+    // by warmup; frames use the per-slot cells below.
     void** m_d_srcPtr = nullptr;
-    // Per-slot PINNED staging for the 8-byte pointer written into m_d_srcPtr and
-    // for the per-frame AimConfig. Both are copied H2D on the stream from inside
-    // the submit path, which runs on the receive thread; a pageable source makes
-    // cudaMemcpyAsync stage through a driver buffer and can synchronize, which is
-    // exactly what that path documents itself as never doing.
-    void** m_h_srcPtrStage = nullptr;          // [kMaxCallbacksInFlight]
+    // dGPU only: per-slot PINNED staging for the per-frame AimConfig H2D copy into
+    // m_d_runtimeAimConfig. The copy is issued from the receive thread; a pageable
+    // source makes cudaMemcpyAsync stage through a driver buffer and can
+    // synchronize, and per-slot staging keeps a pending copy from being clobbered.
     AimConfig* m_h_aimConfigStage = nullptr;   // [kMaxCallbacksInFlight]
+    // Tegra only: per-slot graph inputs in MAPPED pinned memory. Slot i's graph
+    // bakes the device alias of slot i's cells, and the host refreshes them with
+    // plain stores before launching slot i - no per-frame stream memcpy (measured
+    // ~16us of submit CPU and ~15us of submit->completion saved at 240Hz). Race-
+    // free because a slot is owned exclusively from its m_callbackSlotBusy CAS
+    // until its completion callback ran, so no GPU work reads it while written.
+    struct SlotInputs {
+        const uint8_t* src;  // frame device pointer read by the preprocess
+        AimConfig aim;       // movement parameters read by the postprocess
+    };
+    SlotInputs* m_h_slotInputs = nullptr;  // [kMaxCallbacksInFlight], host view
+    SlotInputs* m_d_slotInputs = nullptr;  // device alias of the same memory
+    // Cell device addresses that slot i's GPU work reads (per-slot on Tegra,
+    // the shared cells on dGPU). Capture and launch must use the same ones.
+    const uint8_t* const* srcCellFor(int slot) const;
+    const AimConfig* aimCellFor(int slot) const;
     // Tegra: device-side alias of each pinned result buffer (cudaHostGetDevicePointer).
     std::array<InferenceResult*, kMaxCallbacksInFlight> m_d_resultMapped{};
     // Resolve the device pointer for a mapped pinned host buffer. Not cached -
