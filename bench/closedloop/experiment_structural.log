@@ -1,0 +1,258 @@
+struct_compute(SCfg()) reproduces ReferenceController bit-for-bit (6 traj x 5 train seeds x delay 0,2)
+=== Stage A: ablation at production tuning (train seeds) ===
+  baseline                               score 2.4642 (  +0.0%) MAE d0/1/2 1.795/1.898/2.326 os d0/d2 5.8/16.8 stat 0.057 | stati 0.40 slow_ 2.55 fast_ 3.14 sine_ 1.41 diago 2.49 step_ 0.78
+  PAGS off                               score 2.4238 (  -1.6%) MAE d0/1/2 1.781/1.875/2.206 os d0/d2 5.6/16.8 stat 0.085 | stati 0.41 slow_ 2.17 fast_ 3.50 sine_ 1.34 diago 2.47 step_ 0.79
+  SEM off                                score 3.0784 ( +24.9%) MAE d0/1/2 2.497/2.565/2.853 os d0/d2 5.2/16.2 stat 0.039 | stati 0.29 slow_ 3.29 fast_ 2.86 sine_ 1.46 diago 6.38 step_ 0.70
+  JCAD off                               score 2.5346 (  +2.9%) MAE d0/1/2 1.860/1.949/2.342 os d0/d2 5.8/17.0 stat 0.113 | stati 0.59 slow_ 2.44 fast_ 3.21 sine_ 1.37 diago 2.61 step_ 0.94
+  fine-track boost off                   score 2.4708 (  +0.3%) MAE d0/1/2 1.804/1.913/2.318 os d0/d2 5.8/16.8 stat 0.055 | stati 0.35 slow_ 2.59 fast_ 3.13 sine_ 1.40 diago 2.58 step_ 0.77
+  adaptive kp off                        score 2.4653 (  +0.0%) MAE d0/1/2 1.792/1.902/2.333 os d0/d2 5.8/16.8 stat 0.057 | stati 0.40 slow_ 2.54 fast_ 3.16 sine_ 1.43 diago 2.44 step_ 0.78
+  D term off                             score 2.4664 (  +0.1%) MAE d0/1/2 1.816/1.870/2.325 os d0/d2 5.8/16.8 stat 0.059 | stati 0.41 slow_ 2.60 fast_ 3.19 sine_ 1.42 diago 2.50 step_ 0.78
+  predict_frames shift off               score 5.0814 (+106.2%) MAE d0/1/2 4.656/4.648/4.805 os d0/d2 3.2/12.2 stat 0.119 | stati 0.62 slow_ 3.73 fast_ 12.40 sine_ 1.42 diago 8.82 step_ 0.95
+  ff_gain term off                       score 2.4494 (  -0.6%) MAE d0/1/2 1.876/1.867/2.281 os d0/d2 4.8/15.8 stat 0.055 | stati 0.41 slow_ 2.67 fast_ 3.06 sine_ 1.42 diago 2.94 step_ 0.75
+  One Euro off                           score 2.7548 ( +11.8%) MAE d0/1/2 2.464/2.310/2.407 os d0/d2 1.6/11.6 stat 0.144 | stati 0.53 slow_ 3.93 fast_ 3.12 sine_ 1.47 diago 4.79 step_ 0.95
+  median prefilter off                   score 2.3500 (  -4.6%) MAE d0/1/2 2.001/1.975/2.183 os d0/d2 2.4/10.6 stat 0.036 | stati 0.34 slow_ 3.05 fast_ 2.92 sine_ 1.48 diago 3.49 step_ 0.73
+  adaptive median (5/3/1)                score 2.2529 (  -8.6%) MAE d0/1/2 1.797/1.807/2.213 os d0/d2 3.0/11.6 stat 0.055 | stati 0.40 slow_ 2.63 fast_ 3.20 sine_ 1.41 diago 2.40 step_ 0.74
+  dead-time window x0                    score 7.1178 (+188.9%) MAE d0/1/2 4.173/4.399/11.668 os d0/d2 11.8/37.2 stat 0.084 | stati 0.52 slow_ 1.71 fast_ 13.90 sine_ 1.25 diago 6.73 step_ 0.93
+  dead-time window x0.5                  score 3.8886 ( +57.8%) MAE d0/1/2 2.691/2.898/4.385 os d0/d2 8.4/27.6 stat 0.057 | stati 0.39 slow_ 1.61 fast_ 8.26 sine_ 1.31 diago 3.75 step_ 0.82
+  dead-time window x1                    score 2.4642 (  +0.0%) MAE d0/1/2 1.795/1.898/2.326 os d0/d2 5.8/16.8 stat 0.057 | stati 0.40 slow_ 2.55 fast_ 3.14 sine_ 1.41 diago 2.49 step_ 0.78
+  ego lag 1                              score 2.7132 ( +10.1%) MAE d0/1/2 1.802/1.946/3.106 os d0/d2 5.8/20.6 stat 0.058 | stati 0.41 slow_ 2.50 fast_ 3.43 sine_ 1.37 diago 2.32 step_ 0.78
+  ego lag 2                              score 2.5398 (  +3.1%) MAE d0/1/2 1.797/1.929/2.530 os d0/d2 5.0/18.8 stat 0.059 | stati 0.41 slow_ 2.40 fast_ 3.53 sine_ 1.42 diago 2.25 step_ 0.76
+  ego lag 2.85                           score 2.4642 (  +0.0%) MAE d0/1/2 1.795/1.898/2.326 os d0/d2 5.8/16.8 stat 0.057 | stati 0.40 slow_ 2.55 fast_ 3.14 sine_ 1.41 diago 2.49 step_ 0.78
+  coast on miss                          score 2.4399 (  -1.0%) MAE d0/1/2 1.782/1.894/2.256 os d0/d2 5.2/17.2 stat 0.061 | stati 0.45 slow_ 2.45 fast_ 3.24 sine_ 1.47 diago 2.25 step_ 0.84
+  keep vel across break                  score 2.5440 (  +3.2%) MAE d0/1/2 1.784/1.910/2.303 os d0/d2 5.8/18.6 stat 0.057 | stati 0.40 slow_ 2.55 fast_ 3.05 sine_ 1.41 diago 2.49 step_ 0.79
+  PI integrator (untuned, replaces SEM)  score 3.0110 ( +22.2%) MAE d0/1/2 2.283/2.488/2.864 os d0/d2 6.0/16.8 stat 0.119 | stati 0.85 slow_ 1.65 fast_ 4.43 sine_ 1.70 diago 3.79 step_ 1.28
+=== Stage B: structural variants, short re-tune each (core + own params) ===
+[B0_original] start score 2.4642 (9 params, 8x12)
+[B0_original] gen 1/8 best 2.3972 gen-min 2.3972 sigma 0.320 (7s)
+[B0_original] gen 2/8 best 2.3810 gen-min 2.3810 sigma 0.325 (13s)
+[B0_original] gen 3/8 best 2.3639 gen-min 2.3639 sigma 0.311 (20s)
+[B0_original] gen 4/8 best 2.2816 gen-min 2.2816 sigma 0.304 (26s)
+[B0_original] gen 5/8 best 2.2643 gen-min 2.2643 sigma 0.316 (33s)
+[B0_original] gen 6/8 best 2.2584 gen-min 2.2584 sigma 0.329 (39s)
+[B0_original] gen 7/8 best 2.2486 gen-min 2.2486 sigma 0.368 (46s)
+[B0_original] gen 8/8 best 2.2057 gen-min 2.2057 sigma 0.427 (52s)
+  -> B0_original: untuned 2.4642 tuned 2.2057
+[B1_acq_track] start score 2.4297 (15 params, 8x12)
+[B1_acq_track] gen 1/8 best 2.3361 gen-min 2.3361 sigma 0.329 (6s)
+[B1_acq_track] gen 2/8 best 2.2195 gen-min 2.2195 sigma 0.320 (13s)
+[B1_acq_track] gen 3/8 best 2.1755 gen-min 2.1755 sigma 0.333 (19s)
+[B1_acq_track] gen 4/8 best 2.1334 gen-min 2.1334 sigma 0.350 (25s)
+[B1_acq_track] gen 5/8 best 2.1334 gen-min 2.1419 sigma 0.372 (31s)
+[B1_acq_track] gen 6/8 best 2.1160 gen-min 2.1160 sigma 0.374 (38s)
+[B1_acq_track] gen 7/8 best 2.0876 gen-min 2.0876 sigma 0.388 (44s)
+[B1_acq_track] gen 8/8 best 2.0876 gen-min 2.1231 sigma 0.401 (50s)
+  -> B1_acq_track: untuned 2.4297 tuned 2.0876
+[B2_pi_integrator] start score 3.0164 (13 params, 8x12)
+[B2_pi_integrator] gen 1/8 best 2.4357 gen-min 2.4357 sigma 0.333 (7s)
+[B2_pi_integrator] gen 2/8 best 2.4053 gen-min 2.4053 sigma 0.323 (13s)
+[B2_pi_integrator] gen 3/8 best 2.2696 gen-min 2.2696 sigma 0.330 (20s)
+[B2_pi_integrator] gen 4/8 best 2.2696 gen-min 2.2754 sigma 0.349 (27s)
+[B2_pi_integrator] gen 5/8 best 2.2476 gen-min 2.2476 sigma 0.356 (33s)
+[B2_pi_integrator] gen 6/8 best 2.2253 gen-min 2.2253 sigma 0.372 (40s)
+[B2_pi_integrator] gen 7/8 best 2.1721 gen-min 2.1721 sigma 0.373 (46s)
+[B2_pi_integrator] gen 8/8 best 2.1354 gen-min 2.1354 sigma 0.363 (53s)
+  -> B2_pi_integrator: untuned 3.0110 tuned 2.1354
+[B3a_median_off] start score 2.3500 (9 params, 8x12)
+[B3a_median_off] gen 1/8 best 2.2844 gen-min 2.2844 sigma 0.315 (6s)
+[B3a_median_off] gen 2/8 best 2.2727 gen-min 2.2727 sigma 0.302 (13s)
+[B3a_median_off] gen 3/8 best 2.2727 gen-min 2.2761 sigma 0.269 (19s)
+[B3a_median_off] gen 4/8 best 2.2361 gen-min 2.2361 sigma 0.265 (26s)
+[B3a_median_off] gen 5/8 best 2.2361 gen-min 2.2486 sigma 0.245 (32s)
+[B3a_median_off] gen 6/8 best 2.2265 gen-min 2.2265 sigma 0.249 (38s)
+[B3a_median_off] gen 7/8 best 2.2265 gen-min 2.2274 sigma 0.272 (45s)
+[B3a_median_off] gen 8/8 best 2.2079 gen-min 2.2079 sigma 0.263 (51s)
+  -> B3a_median_off: untuned 2.3500 tuned 2.2079
+[B3b_adaptive_median] start score 2.2529 (11 params, 8x12)
+[B3b_adaptive_median] gen 1/8 best 2.2529 gen-min 2.2614 sigma 0.315 (7s)
+[B3b_adaptive_median] gen 2/8 best 2.1791 gen-min 2.1791 sigma 0.320 (14s)
+[B3b_adaptive_median] gen 3/8 best 2.1791 gen-min 2.2248 sigma 0.328 (21s)
+[B3b_adaptive_median] gen 4/8 best 2.1791 gen-min 2.1933 sigma 0.320 (28s)
+[B3b_adaptive_median] gen 5/8 best 2.1791 gen-min 2.1874 sigma 0.315 (35s)
+[B3b_adaptive_median] gen 6/8 best 2.1791 gen-min 2.1933 sigma 0.319 (42s)
+[B3b_adaptive_median] gen 7/8 best 2.1557 gen-min 2.1557 sigma 0.314 (48s)
+[B3b_adaptive_median] gen 8/8 best 2.1557 gen-min 2.1583 sigma 0.304 (55s)
+  -> B3b_adaptive_median: untuned 2.2529 tuned 2.1557
+[B4_dt_ego_tunable] start score 2.4642 (11 params, 8x12)
+[B4_dt_ego_tunable] gen 1/8 best 2.3639 gen-min 2.3639 sigma 0.327 (7s)
+[B4_dt_ego_tunable] gen 2/8 best 2.3639 gen-min 2.4053 sigma 0.303 (13s)
+[B4_dt_ego_tunable] gen 3/8 best 2.3639 gen-min 2.3837 sigma 0.299 (20s)
+[B4_dt_ego_tunable] gen 4/8 best 2.3596 gen-min 2.3596 sigma 0.301 (27s)
+[B4_dt_ego_tunable] gen 5/8 best 2.3031 gen-min 2.3031 sigma 0.311 (34s)
+[B4_dt_ego_tunable] gen 6/8 best 2.3031 gen-min 2.3347 sigma 0.323 (41s)
+[B4_dt_ego_tunable] gen 7/8 best 2.2948 gen-min 2.2948 sigma 0.324 (47s)
+[B4_dt_ego_tunable] gen 8/8 best 2.2909 gen-min 2.2909 sigma 0.349 (54s)
+  -> B4_dt_ego_tunable: untuned 2.4642 tuned 2.2909
+[B5_coast_keepvel] start score 2.5527 (10 params, 8x12)
+[B5_coast_keepvel] gen 1/8 best 2.3722 gen-min 2.3722 sigma 0.338 (7s)
+[B5_coast_keepvel] gen 2/8 best 2.3343 gen-min 2.3343 sigma 0.338 (14s)
+[B5_coast_keepvel] gen 3/8 best 2.3343 gen-min 2.3636 sigma 0.331 (20s)
+[B5_coast_keepvel] gen 4/8 best 2.3343 gen-min 2.3582 sigma 0.334 (27s)
+[B5_coast_keepvel] gen 5/8 best 2.3195 gen-min 2.3195 sigma 0.353 (34s)
+[B5_coast_keepvel] gen 6/8 best 2.3195 gen-min 2.3534 sigma 0.332 (40s)
+[B5_coast_keepvel] gen 7/8 best 2.3051 gen-min 2.3051 sigma 0.300 (47s)
+[B5_coast_keepvel] gen 8/8 best 2.3051 gen-min 2.3256 sigma 0.277 (54s)
+  -> B5_coast_keepvel: untuned 2.5527 tuned 2.3051
+[B6_pruned] start score 2.4042 (9 params, 8x12)
+[B6_pruned] gen 1/8 best 2.3062 gen-min 2.3062 sigma 0.320 (6s)
+[B6_pruned] gen 2/8 best 2.2568 gen-min 2.2568 sigma 0.312 (13s)
+[B6_pruned] gen 3/8 best 2.2417 gen-min 2.2417 sigma 0.351 (19s)
+[B6_pruned] gen 4/8 best 2.2058 gen-min 2.2058 sigma 0.372 (25s)
+[B6_pruned] gen 5/8 best 2.1839 gen-min 2.1839 sigma 0.412 (32s)
+[B6_pruned] gen 6/8 best 2.1839 gen-min 2.2436 sigma 0.495 (38s)
+[B6_pruned] gen 7/8 best 2.1839 gen-min 2.2113 sigma 0.541 (44s)
+[B6_pruned] gen 8/8 best 2.1711 gen-min 2.1711 sigma 0.585 (51s)
+  -> B6_pruned: untuned 2.4042 tuned 2.1711
+done in 453s
+struct_compute(SCfg()) reproduces ReferenceController bit-for-bit (6 traj x 5 train seeds x delay 0,2)
+=== Stage C: CMA-ES on robust_score(TRAIN_SEEDS) ===
+[C_original] start score 2.4642 (17 params, 30x14)
+[C_original] gen 1/30 best 2.4445 gen-min 2.4445 sigma 0.323 (9s)
+[C_original] gen 2/30 best 2.3736 gen-min 2.3736 sigma 0.322 (17s)
+[C_original] gen 3/30 best 2.2966 gen-min 2.2966 sigma 0.314 (26s)
+[C_original] gen 4/30 best 2.2361 gen-min 2.2361 sigma 0.317 (35s)
+[C_original] gen 5/30 best 2.1919 gen-min 2.1919 sigma 0.318 (43s)
+[C_original] gen 6/30 best 2.1875 gen-min 2.1875 sigma 0.353 (52s)
+[C_original] gen 7/30 best 2.1344 gen-min 2.1344 sigma 0.387 (61s)
+[C_original] gen 8/30 best 2.1344 gen-min 2.1797 sigma 0.412 (69s)
+[C_original] gen 9/30 best 2.1344 gen-min 2.1795 sigma 0.431 (78s)
+[C_original] gen 10/30 best 2.1298 gen-min 2.1298 sigma 0.478 (87s)
+[C_original] gen 11/30 best 2.1298 gen-min 2.2107 sigma 0.514 (95s)
+[C_original] gen 12/30 best 2.1298 gen-min 2.1626 sigma 0.513 (104s)
+[C_original] gen 13/30 best 2.1014 gen-min 2.1014 sigma 0.516 (112s)
+[C_original] gen 14/30 best 2.1014 gen-min 2.1131 sigma 0.526 (121s)
+[C_original] gen 15/30 best 1.9968 gen-min 1.9968 sigma 0.547 (130s)
+[C_original] gen 16/30 best 1.9968 gen-min 2.0212 sigma 0.565 (138s)
+[C_original] gen 17/30 best 1.9968 gen-min 2.0881 sigma 0.571 (147s)
+[C_original] gen 18/30 best 1.9968 gen-min 2.0390 sigma 0.570 (156s)
+[C_original] gen 19/30 best 1.9566 gen-min 1.9566 sigma 0.577 (164s)
+[C_original] gen 20/30 best 1.9566 gen-min 2.0285 sigma 0.573 (173s)
+[C_original] gen 21/30 best 1.9566 gen-min 2.0144 sigma 0.585 (182s)
+[C_original] gen 22/30 best 1.9313 gen-min 1.9313 sigma 0.586 (190s)
+[C_original] gen 23/30 best 1.9313 gen-min 2.0281 sigma 0.581 (199s)
+[C_original] gen 24/30 best 1.9313 gen-min 1.9630 sigma 0.537 (208s)
+[C_original] gen 25/30 best 1.9313 gen-min 1.9706 sigma 0.502 (216s)
+[C_original] gen 26/30 best 1.9260 gen-min 1.9260 sigma 0.479 (225s)
+[C_original] gen 27/30 best 1.9260 gen-min 1.9746 sigma 0.460 (234s)
+[C_original] gen 28/30 best 1.9036 gen-min 1.9036 sigma 0.454 (242s)
+[C_original] gen 29/30 best 1.9036 gen-min 1.9593 sigma 0.452 (251s)
+[C_original] gen 30/30 best 1.8494 gen-min 1.8494 sigma 0.466 (260s)
+[C_combo] switches {'sw_pags': 2, 'sw_sem': 2, 'sw_median': 2} from ['B1_acq_track', 'B2_pi_integrator', 'B3b_adaptive_median']
+[C_combo] start score 2.1135 (29 params, 36x14)
+[C_combo] gen 1/36 best 2.0287 gen-min 2.0287 sigma 0.328 (9s)
+[C_combo] gen 2/36 best 2.0287 gen-min 2.0560 sigma 0.319 (17s)
+[C_combo] gen 3/36 best 1.9804 gen-min 1.9804 sigma 0.320 (26s)
+[C_combo] gen 4/36 best 1.8761 gen-min 1.8761 sigma 0.319 (34s)
+[C_combo] gen 5/36 best 1.8476 gen-min 1.8476 sigma 0.323 (43s)
+[C_combo] gen 6/36 best 1.8476 gen-min 1.9422 sigma 0.323 (51s)
+[C_combo] gen 7/36 best 1.8476 gen-min 1.9043 sigma 0.326 (60s)
+[C_combo] gen 8/36 best 1.8437 gen-min 1.8437 sigma 0.325 (69s)
+[C_combo] gen 9/36 best 1.8437 gen-min 1.8679 sigma 0.322 (77s)
+[C_combo] gen 10/36 best 1.8437 gen-min 1.8525 sigma 0.321 (86s)
+[C_combo] gen 11/36 best 1.8437 gen-min 1.8717 sigma 0.322 (94s)
+[C_combo] gen 12/36 best 1.8135 gen-min 1.8135 sigma 0.325 (103s)
+[C_combo] gen 13/36 best 1.8135 gen-min 1.8706 sigma 0.327 (111s)
+[C_combo] gen 14/36 best 1.8135 gen-min 1.8722 sigma 0.325 (120s)
+[C_combo] gen 15/36 best 1.8135 gen-min 1.8197 sigma 0.324 (129s)
+[C_combo] gen 16/36 best 1.8135 gen-min 1.8913 sigma 0.319 (137s)
+[C_combo] gen 17/36 best 1.8135 gen-min 1.8154 sigma 0.316 (146s)
+[C_combo] gen 18/36 best 1.8015 gen-min 1.8015 sigma 0.320 (154s)
+[C_combo] gen 19/36 best 1.8015 gen-min 1.8122 sigma 0.329 (163s)
+[C_combo] gen 20/36 best 1.7998 gen-min 1.7998 sigma 0.337 (171s)
+[C_combo] gen 21/36 best 1.7895 gen-min 1.7895 sigma 0.347 (180s)
+[C_combo] gen 22/36 best 1.7895 gen-min 1.7992 sigma 0.351 (189s)
+[C_combo] gen 23/36 best 1.7895 gen-min 1.8090 sigma 0.346 (197s)
+[C_combo] gen 24/36 best 1.7895 gen-min 1.8095 sigma 0.341 (206s)
+[C_combo] gen 25/36 best 1.7895 gen-min 1.8335 sigma 0.336 (214s)
+[C_combo] gen 26/36 best 1.7895 gen-min 1.8291 sigma 0.326 (223s)
+[C_combo] gen 27/36 best 1.7895 gen-min 1.8389 sigma 0.326 (231s)
+[C_combo] gen 28/36 best 1.7895 gen-min 1.8028 sigma 0.322 (240s)
+[C_combo] gen 29/36 best 1.7637 gen-min 1.7637 sigma 0.324 (249s)
+[C_combo] gen 30/36 best 1.7637 gen-min 1.7724 sigma 0.319 (257s)
+[C_combo] gen 31/36 best 1.7637 gen-min 1.7788 sigma 0.315 (266s)
+[C_combo] gen 32/36 best 1.7637 gen-min 1.7702 sigma 0.312 (274s)
+[C_combo] gen 33/36 best 1.7637 gen-min 1.7699 sigma 0.309 (283s)
+[C_combo] gen 34/36 best 1.7469 gen-min 1.7469 sigma 0.305 (291s)
+[C_combo] gen 35/36 best 1.7469 gen-min 1.7646 sigma 0.304 (300s)
+[C_combo] gen 36/36 best 1.7469 gen-min 1.7974 sigma 0.306 (308s)
+done in 572s
+struct_compute(SCfg()) reproduces ReferenceController bit-for-bit (6 traj x 5 train seeds x delay 0,2)
+=== Final evaluation (full_report: train+test, delay 0/1/2) ===
+reference test delay=0: avg MAE 1.868 | RMS 2.562 | osc 7.2% | cmd-rev 23.9% | step overshoot 5.20px (13.0%) settle 18.3f
+  stationary     MAE  0.384 RMS  0.642 P95   1.21 settle    0.0 osc   1.7% ( 10.4) rev  70.0%
+  slow_strafe    MAE  2.634 RMS  2.946 P95   5.02 settle  120.5 osc   3.0% ( 18.0) rev   2.5%
+  fast_strafe    MAE  3.223 RMS  4.045 P95   7.98 settle  261.7 osc  16.1% ( 96.2) rev   4.9%
+  sine_wave      MAE  1.380 RMS  1.585 P95   2.73 settle   16.6 osc   3.6% ( 21.5) rev  16.7%
+  diagonal       MAE  2.775 RMS  3.593 P95   7.61 settle   78.0 osc  16.9% (101.0) rev   0.3%
+  step_response  MAE  0.812 RMS  2.561 P95   2.51 settle    0.0 osc   2.0% ( 12.2) rev  49.2%
+reference test delay=1: avg MAE 1.974 | RMS 2.817 | osc 6.1% | cmd-rev 22.8% | step overshoot 6.60px (16.5%) settle 14.7f
+  stationary     MAE  0.436 RMS  0.696 P95   1.17 settle    0.0 osc   1.8% ( 10.6) rev  66.0%
+  slow_strafe    MAE  2.555 RMS  2.925 P95   5.22 settle   66.3 osc   3.9% ( 23.3) rev   2.3%
+  fast_strafe    MAE  3.684 RMS  4.477 P95   7.96 settle  280.7 osc   9.9% ( 59.3) rev   4.3%
+  sine_wave      MAE  1.472 RMS  1.699 P95   3.00 settle   20.9 osc   3.9% ( 23.2) rev  16.1%
+  diagonal       MAE  2.739 RMS  3.650 P95   7.60 settle  107.9 osc  15.0% ( 89.5) rev   0.1%
+  step_response  MAE  0.959 RMS  3.456 P95   2.01 settle    0.0 osc   2.1% ( 12.5) rev  47.9%
+reference test delay=2: avg MAE 2.372 | RMS 3.411 | osc 5.6% | cmd-rev 20.0% | step overshoot 14.20px (35.5%) settle 24.7f
+  stationary     MAE  0.538 RMS  0.794 P95   1.37 settle    0.0 osc   1.9% ( 11.4) rev  57.9%
+  slow_strafe    MAE  2.754 RMS  3.249 P95   6.02 settle   55.2 osc   4.5% ( 26.9) rev   2.3%
+  fast_strafe    MAE  4.505 RMS  5.641 P95  10.67 settle  291.0 osc   9.4% ( 56.0) rev   3.8%
+  sine_wave      MAE  1.589 RMS  1.850 P95   3.30 settle   19.9 osc   4.0% ( 24.1) rev  14.7%
+  diagonal       MAE  3.501 RMS  4.461 P95   8.72 settle  203.5 osc  11.6% ( 69.6) rev   0.1%
+  step_response  MAE  1.347 RMS  4.473 P95   3.69 settle    0.0 osc   2.4% ( 14.2) rev  41.2%
+reference robust_score train 2.4642 test 2.4560
+retuned_original test delay=0: avg MAE 1.649 | RMS 2.416 | osc 6.7% | cmd-rev 24.7% | step overshoot 1.80px (4.5%) settle 17.0f
+  stationary     MAE  0.541 RMS  0.775 P95   1.35 settle    0.0 osc   2.4% ( 14.3) rev  70.6%
+  slow_strafe    MAE  1.718 RMS  2.117 P95   4.42 settle   48.2 osc   6.8% ( 40.7) rev   2.3%
+  fast_strafe    MAE  2.700 RMS  3.939 P95   9.70 settle   92.3 osc  12.8% ( 76.4) rev   3.3%
+  sine_wave      MAE  1.441 RMS  1.642 P95   2.78 settle   13.8 osc   3.6% ( 21.4) rev  17.6%
+  diagonal       MAE  2.597 RMS  3.576 P95   8.77 settle   84.2 osc  12.4% ( 74.3) rev   0.1%
+  step_response  MAE  0.900 RMS  2.448 P95   1.97 settle    0.0 osc   2.5% ( 14.7) rev  54.5%
+retuned_original test delay=1: avg MAE 1.713 | RMS 2.571 | osc 6.1% | cmd-rev 23.8% | step overshoot 2.40px (6.0%) settle 16.2f
+  stationary     MAE  0.647 RMS  0.857 P95   1.39 settle    0.0 osc   2.5% ( 15.1) rev  64.7%
+  slow_strafe    MAE  1.796 RMS  2.213 P95   4.57 settle   40.1 osc   7.3% ( 43.9) rev   2.3%
+  fast_strafe    MAE  2.735 RMS  3.988 P95   8.82 settle  101.6 osc   9.2% ( 55.1) rev   2.4%
+  sine_wave      MAE  1.513 RMS  1.744 P95   3.02 settle   18.8 osc   3.9% ( 23.4) rev  16.1%
+  diagonal       MAE  2.592 RMS  3.610 P95   8.20 settle   63.7 osc  11.1% ( 66.6) rev   0.1%
+  step_response  MAE  0.999 RMS  3.016 P95   1.85 settle    0.0 osc   2.7% ( 16.1) rev  57.2%
+retuned_original test delay=2: avg MAE 1.913 | RMS 2.924 | osc 6.0% | cmd-rev 21.2% | step overshoot 3.70px (9.2%) settle 16.3f
+  stationary     MAE  0.699 RMS  0.924 P95   1.55 settle    0.0 osc   2.7% ( 16.0) rev  56.8%
+  slow_strafe    MAE  1.992 RMS  2.468 P95   4.74 settle   50.9 osc   6.9% ( 41.4) rev   2.3%
+  fast_strafe    MAE  3.106 RMS  4.515 P95   8.37 settle   97.6 osc   8.4% ( 50.5) rev   2.5%
+  sine_wave      MAE  1.654 RMS  1.912 P95   3.42 settle   21.0 osc   4.4% ( 26.4) rev  16.0%
+  diagonal       MAE  2.866 RMS  3.999 P95   8.16 settle   94.0 osc  10.5% ( 62.9) rev   0.1%
+  step_response  MAE  1.159 RMS  3.723 P95   2.05 settle    0.0 osc   3.1% ( 18.8) rev  49.3%
+retuned_original robust_score train 1.8494 test 1.8846
+candidate test delay=0: avg MAE 1.529 | RMS 2.192 | osc 9.7% | cmd-rev 26.2% | step overshoot 2.20px (5.5%) settle 21.3f
+  stationary     MAE  0.707 RMS  0.927 P95   1.41 settle    0.0 osc   4.3% ( 25.5) rev  67.5%
+  slow_strafe    MAE  1.305 RMS  1.646 P95   3.48 settle   30.3 osc  14.7% ( 88.2) rev   5.0%
+  fast_strafe    MAE  2.310 RMS  3.303 P95   7.74 settle   45.3 osc  15.6% ( 93.4) rev   5.4%
+  sine_wave      MAE  1.404 RMS  1.590 P95   2.69 settle    6.3 osc   4.7% ( 28.4) rev  22.1%
+  diagonal       MAE  2.378 RMS  3.143 P95   7.38 settle   59.5 osc  14.4% ( 86.4) rev   0.2%
+  step_response  MAE  1.069 RMS  2.541 P95   2.01 settle    0.0 osc   4.3% ( 25.6) rev  56.7%
+candidate test delay=1: avg MAE 1.599 | RMS 2.341 | osc 8.4% | cmd-rev 23.9% | step overshoot 2.20px (5.5%) settle 15.3f
+  stationary     MAE  0.804 RMS  1.016 P95   1.88 settle    0.0 osc   4.0% ( 23.9) rev  60.2%
+  slow_strafe    MAE  1.391 RMS  1.738 P95   3.58 settle   27.1 osc  12.7% ( 76.0) rev   4.5%
+  fast_strafe    MAE  2.344 RMS  3.385 P95   7.32 settle   69.4 osc  12.0% ( 71.6) rev   5.0%
+  sine_wave      MAE  1.509 RMS  1.722 P95   2.93 settle   13.4 osc   4.8% ( 28.8) rev  19.8%
+  diagonal       MAE  2.365 RMS  3.083 P95   6.72 settle   83.4 osc  12.6% ( 75.3) rev   0.1%
+  step_response  MAE  1.178 RMS  3.106 P95   2.17 settle    0.0 osc   4.2% ( 25.1) rev  53.7%
+candidate test delay=2: avg MAE 1.791 | RMS 2.686 | osc 8.0% | cmd-rev 21.1% | step overshoot 3.40px (8.5%) settle 15.6f
+  stationary     MAE  0.898 RMS  1.126 P95   2.08 settle    0.0 osc   3.9% ( 23.3) rev  52.8%
+  slow_strafe    MAE  1.561 RMS  1.930 P95   3.49 settle   29.5 osc  11.7% ( 69.7) rev   4.6%
+  fast_strafe    MAE  2.706 RMS  4.000 P95   8.03 settle   95.7 osc  11.1% ( 66.2) rev   5.4%
+  sine_wave      MAE  1.647 RMS  1.889 P95   3.35 settle   23.0 osc   4.9% ( 29.4) rev  17.5%
+  diagonal       MAE  2.580 RMS  3.379 P95   6.43 settle   88.8 osc  12.1% ( 72.4) rev   0.1%
+  step_response  MAE  1.355 RMS  3.792 P95   2.39 settle    0.0 osc   4.2% ( 25.4) rev  45.9%
+candidate robust_score train 1.7469 test 1.7888
+  trace candidate step_response_d0: breaks 3 mean +0.89 range [-3.0,+24.0] ex: [1.0, 1.0, 24.0, 21.0, 19.0, 7.0, 5.0, 6.0, 2.0, 1.0, 1.0, -1.0, -2.0, -2.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -1.0, -1.0, -1.0, -1.0, -2.0, -2.0, -2.0, -2.0, -1.0, -1.0, -1.0, -1.0]
+  trace candidate step_response_d2: breaks 4 mean +2.04 range [-4.0,+41.0] ex: [0.0, 0.0, 41.0, 41.0, 24.0, 8.0, 4.0, -1.0, -3.0, -3.0, -4.0, -4.0, -3.0, -3.0, -3.0, -3.0, -3.0, -2.0, -2.0, -2.0, -1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+  trace candidate fast_strafe_d0: breaks 1 mean +0.38 range [-3.0,+9.0] ex: [1.0, -2.0, 0.0, 0.0, -2.0, -1.0, -1.0, -2.0, -2.0, 0.0, -2.0, 4.0, 2.0, -2.0, 0.0, 2.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, -1.0, 2.0, 1.0, -1.0, -1.0, 0.0, -1.0, -3.0, -2.0]
+  trace candidate fast_strafe_d2: breaks 2 mean +0.12 range [-3.0,+8.0] ex: [0.0, -1.0, -1.0, -2.0, -2.0, -2.0, -2.0, -1.0, -2.0, -2.0, -1.0, 0.0, 0.0, 6.0, 4.0, 2.0, 2.0, 1.0, -1.0, -2.0, -2.0, -1.0, -1.0, -2.0, -1.0, -1.0, 2.0, 2.0, 1.0, 1.0, 0.0, -1.0]
+  trace retuned_orig step_response_d0: breaks 3 mean +1.47 range [-2.0,+22.0] ex: [0.0, 0.0, 22.0, 20.0, 20.0, 8.0, 7.0, 6.0, 3.0, 2.0, 2.0, -0.0, -1.0, -1.0, -1.0, -2.0, -2.0, -2.0, -2.0, -2.0, -2.0, -2.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -0.0, -0.0, -0.0]
+  trace retuned_orig step_response_d2: breaks 4 mean +1.56 range [-7.0,+40.0] ex: [0.0, 0.0, 40.0, 40.0, 22.0, 7.0, -2.0, -4.0, -7.0, -7.0, -7.0, -6.0, -4.0, -3.0, -3.0, -3.0, -2.0, -2.0, -1.0, -1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+  trace retuned_orig fast_strafe_d0: breaks 1 mean +0.94 range [-4.0,+11.0] ex: [5.0, 2.0, 4.0, 4.0, 2.0, 3.0, 2.0, 2.0, 1.0, 2.0, 2.0, 8.0, 5.0, 0.0, 3.0, 3.0, -1.0, 0.0, 1.0, 0.0, -1.0, 0.0, -1.0, -1.0, 0.0, 0.0, -1.0, -1.0, 0.0, -2.0, -3.0, -1.0]
+  trace retuned_orig fast_strafe_d2: breaks 2 mean -0.64 range [-7.0,+9.0] ex: [-2.0, -2.0, -1.0, -2.0, -1.0, -1.0, -1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 6.0, 3.0, 1.0, 1.0, 0.0, -3.0, -3.0, -4.0, -3.0, -3.0, -4.0, -3.0, -2.0, -1.0, -1.0, 0.0, 0.0, 0.0, -2.0]
+  trace reference step_response_d0: breaks 2 mean -0.36 range [-7.0,+30.0] ex: [0.0, 0.0, 30.0, 20.0, 12.0, 1.0, -4.0, 0.0, -5.0, -7.0, -4.0, -5.0, -6.0, -6.0, -6.0, -6.0, -6.0, -5.0, -4.0, -4.0, -3.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, 0.0, 0.0, 0.0]
+  trace reference step_response_d2: breaks 3 mean +2.11 range [-20.0,+40.0] ex: [0.0, 0.0, 40.0, 40.0, 30.0, 20.0, 12.0, 1.0, -18.0, -20.0, -20.0, -10.0, -1.0, 1.0, 6.0, 6.0, 7.0, 8.0, 6.0, 5.0, 4.0, 2.0, 1.0, 1.0, 0.0, -1.0, -1.0, -1.0, -2.0, -2.0, -2.0, -2.0]
+  trace reference fast_strafe_d0: breaks 1 mean -0.78 range [-6.0,+9.0] ex: [0.0, -1.0, 0.0, 0.0, -1.0, -1.0, -2.0, -3.0, -3.0, -3.0, -3.0, 3.0, 0.0, -5.0, 1.0, 0.0, -5.0, 0.0, 2.0, -2.0, 0.0, 1.0, -3.0, -1.0, 0.0, -3.0, -2.0, -1.0, -4.0, -4.0, -3.0, -6.0]
+  trace reference fast_strafe_d2: breaks 2 mean -1.57 range [-10.0,+10.0] ex: [-6.0, -5.0, -5.0, -7.0, -6.0, -5.0, -6.0, -5.0, -4.0, -5.0, -4.0, -2.0, -3.0, 3.0, 1.0, -3.0, 2.0, -1.0, -4.0, 0.0, -1.0, 0.0, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, -2.0, -2.0, -3.0, -6.0]
+done in 23s
