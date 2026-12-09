@@ -1,0 +1,259 @@
+[bank] init score 1.7978
+[bank] gen   0 min 1.7693 med 2.3263 best 1.7693 sigma 0.539 (6.4s)
+[bank] gen   1 min 1.6502 med 2.1370 best 1.6502 sigma 0.502 (6.4s)
+[bank] gen   2 min 1.6702 med 1.9132 best 1.6502 sigma 0.491 (6.4s)
+[bank] gen   3 min 1.7546 med 2.1738 best 1.6502 sigma 0.480 (6.3s)
+[bank] gen   4 min 1.6699 med 1.8329 best 1.6502 sigma 0.486 (6.3s)
+[bank] gen   5 min 1.6183 med 1.7981 best 1.6183 sigma 0.451 (6.4s)
+[bank] gen   6 min 1.6336 med 1.8694 best 1.6183 sigma 0.413 (6.3s)
+[bank] gen   7 min 1.7117 med 1.8554 best 1.6183 sigma 0.395 (6.3s)
+[bank] gen   8 min 1.6178 med 1.7992 best 1.6178 sigma 0.398 (6.4s)
+[bank] gen   9 min 1.6197 med 1.8041 best 1.6178 sigma 0.409 (6.4s)
+[bank] gen  10 min 1.5649 med 1.7137 best 1.5649 sigma 0.414 (6.4s)
+[bank] gen  11 min 1.5535 med 1.7397 best 1.5535 sigma 0.414 (6.3s)
+[bank] gen  12 min 1.5642 med 1.7477 best 1.5535 sigma 0.430 (6.4s)
+[bank] gen  13 min 1.5868 med 1.6890 best 1.5535 sigma 0.401 (6.4s)
+[bank] gen  14 min 1.5870 med 1.7222 best 1.5535 sigma 0.369 (6.4s)
+[bank] gen  15 min 1.5583 med 1.6510 best 1.5535 sigma 0.346 (6.4s)
+[bank] gen  16 min 1.5779 med 1.6953 best 1.5535 sigma 0.363 (6.4s)
+[bank] gen  17 min 1.5355 med 1.6573 best 1.5355 sigma 0.350 (6.4s)
+[bank] gen  18 min 1.5698 med 1.6125 best 1.5355 sigma 0.348 (6.4s)
+[bank] gen  19 min 1.5661 med 1.6431 best 1.5355 sigma 0.337 (6.4s)
+[bank] gen  20 min 1.5594 med 1.6467 best 1.5355 sigma 0.347 (6.4s)
+[bank] gen  21 min 1.5562 med 1.5993 best 1.5355 sigma 0.350 (6.4s)
+[bank] gen  22 min 1.5526 med 1.6730 best 1.5355 sigma 0.343 (6.4s)
+[bank] gen  23 min 1.5431 med 1.5752 best 1.5355 sigma 0.360 (6.4s)
+[bank] gen  24 min 1.5392 med 1.5901 best 1.5355 sigma 0.387 (6.4s)
+[bank] gen  25 min 1.5586 med 1.6469 best 1.5355 sigma 0.395 (6.4s)
+[bank] gen  26 min 1.5529 med 1.6854 best 1.5355 sigma 0.409 (6.4s)
+[bank] gen  27 min 1.5266 med 1.6772 best 1.5266 sigma 0.381 (6.4s)
+[bank] gen  28 min 1.5240 med 1.6215 best 1.5240 sigma 0.374 (6.4s)
+[bank] gen  29 min 1.5398 med 1.5843 best 1.5240 sigma 0.396 (6.4s)
+[bank] gen  30 min 1.5293 med 1.5914 best 1.5240 sigma 0.446 (6.4s)
+[bank] gen  31 min 1.5402 med 1.5789 best 1.5240 sigma 0.481 (6.4s)
+[bank] gen  32 min 1.5602 med 1.6403 best 1.5240 sigma 0.507 (6.4s)
+[bank] gen  33 min 1.5470 med 1.6617 best 1.5240 sigma 0.536 (6.4s)
+[bank] gen  34 min 1.5328 med 1.6505 best 1.5240 sigma 0.529 (6.4s)
+[bank] gen  35 min 1.5358 med 1.5872 best 1.5240 sigma 0.484 (6.4s)
+[bank] gen  36 min 1.5327 med 1.5847 best 1.5240 sigma 0.438 (6.4s)
+[bank] gen  37 min 1.5319 med 1.6199 best 1.5240 sigma 0.405 (6.4s)
+[bank] gen  38 min 1.5237 med 1.5740 best 1.5237 sigma 0.365 (6.4s)
+[bank] gen  39 min 1.5325 med 1.5584 best 1.5237 sigma 0.338 (6.4s)
+[bank] gen  40 min 1.5265 med 1.5728 best 1.5237 sigma 0.309 (6.4s)
+[bank] gen  41 min 1.5300 med 1.5500 best 1.5237 sigma 0.271 (6.4s)
+[bank] gen  42 min 1.5248 med 1.5479 best 1.5237 sigma 0.260 (6.4s)
+[bank] gen  43 min 1.5147 med 1.5421 best 1.5147 sigma 0.255 (6.4s)
+[bank] gen  44 min 1.5111 med 1.5482 best 1.5111 sigma 0.233 (6.4s)
+[bank] gen  45 min 1.5206 med 1.5412 best 1.5111 sigma 0.223 (6.4s)
+[bank] gen  46 min 1.5150 med 1.5307 best 1.5111 sigma 0.220 (6.4s)
+[bank] gen  47 min 1.5157 med 1.5296 best 1.5111 sigma 0.208 (6.4s)
+[bank] gen  48 min 1.5142 med 1.5258 best 1.5111 sigma 0.208 (6.5s)
+[bank] gen  49 min 1.5124 med 1.5306 best 1.5111 sigma 0.209 (6.4s)
+[bank] gen  50 min 1.5105 med 1.5335 best 1.5105 sigma 0.209 (6.4s)
+[bank] gen  51 min 1.5100 med 1.5298 best 1.5100 sigma 0.219 (6.5s)
+[bank] gen  52 min 1.4995 med 1.5280 best 1.4995 sigma 0.224 (6.4s)
+[bank] gen  53 min 1.5073 med 1.5283 best 1.4995 sigma 0.232 (6.4s)
+[bank] gen  54 min 1.5030 med 1.5205 best 1.4995 sigma 0.221 (6.4s)
+[bank] gen  55 min 1.4972 med 1.5175 best 1.4972 sigma 0.199 (6.4s)
+[bank] gen  56 min 1.5143 med 1.5271 best 1.4972 sigma 0.189 (6.4s)
+[bank] gen  57 min 1.5039 med 1.5242 best 1.4972 sigma 0.189 (6.4s)
+[bank] gen  58 min 1.5005 med 1.5217 best 1.4972 sigma 0.175 (6.4s)
+[bank] gen  59 min 1.4952 med 1.5143 best 1.4952 sigma 0.176 (6.4s)
+[bank] gen  60 min 1.4966 med 1.5188 best 1.4952 sigma 0.169 (6.4s)
+[bank] gen  61 min 1.5026 med 1.5144 best 1.4952 sigma 0.158 (6.4s)
+[bank] gen  62 min 1.5065 med 1.5184 best 1.4952 sigma 0.147 (6.4s)
+[bank] gen  63 min 1.4949 med 1.5065 best 1.4949 sigma 0.145 (6.4s)
+[bank] gen  64 min 1.5024 med 1.5123 best 1.4949 sigma 0.156 (6.4s)
+[bank] gen  65 min 1.4989 med 1.5099 best 1.4949 sigma 0.164 (6.4s)
+[bank] gen  66 min 1.4900 med 1.5073 best 1.4900 sigma 0.179 (6.4s)
+[bank] gen  67 min 1.4924 med 1.5143 best 1.4900 sigma 0.181 (6.4s)
+[bank] gen  68 min 1.4910 med 1.5089 best 1.4900 sigma 0.185 (6.4s)
+[bank] gen  69 min 1.4867 med 1.5082 best 1.4867 sigma 0.177 (6.4s)
+[bank] gen  70 min 1.4888 med 1.5113 best 1.4867 sigma 0.178 (6.4s)
+[bank] gen  71 min 1.4834 med 1.5064 best 1.4834 sigma 0.182 (6.7s)
+[bank] gen  72 min 1.4926 med 1.5100 best 1.4834 sigma 0.188 (6.5s)
+[bank] gen  73 min 1.4855 med 1.5071 best 1.4834 sigma 0.193 (6.4s)
+[bank] gen  74 min 1.4936 med 1.5108 best 1.4834 sigma 0.176 (6.6s)
+[bank] gen  75 min 1.4920 med 1.5064 best 1.4834 sigma 0.170 (6.5s)
+[bank] gen  76 min 1.4927 med 1.5024 best 1.4834 sigma 0.169 (6.5s)
+[bank] gen  77 min 1.4880 med 1.5022 best 1.4834 sigma 0.167 (6.7s)
+[bank] gen  78 min 1.4832 med 1.4977 best 1.4832 sigma 0.170 (6.6s)
+[bank] gen  79 min 1.4852 med 1.5034 best 1.4832 sigma 0.167 (6.4s)
+[bank] best train robust_score 1.4832 params {'alpha': 0.1739757247021381, 'beta': 0.02878030466228259, 'kp': 1.0437201372622282, 'lead': 0.3091734336683323, 'max_step': 21.346184929193345, 'reinit_gate': 21.287022145736202, 'db': 3.213330539405359, 'alpha_hi': 0.5271264583781151, 'r0': 6.859558501308806, 'v_init': 0.36982807462844963, 'j_lam': 0.8133313259790966, 'hyst': 0.08252257147772886}
+[fixed] init score 5.8711
+[fixed] gen   0 min 2.2457 med 6.9293 best 2.2457 sigma 0.571 (4.6s)
+[fixed] gen   1 min 2.2453 med 4.4521 best 2.2453 sigma 0.543 (4.5s)
+[fixed] gen   2 min 1.9552 med 2.3873 best 1.9552 sigma 0.565 (4.5s)
+[fixed] gen   3 min 1.8023 med 2.1893 best 1.8023 sigma 0.564 (4.4s)
+[fixed] gen   4 min 1.7249 med 2.1517 best 1.7249 sigma 0.591 (4.4s)
+[fixed] gen   5 min 1.8417 med 2.1705 best 1.7249 sigma 0.558 (4.4s)
+[fixed] gen   6 min 1.7523 med 2.0624 best 1.7249 sigma 0.545 (4.3s)
+[fixed] gen   7 min 1.6755 med 1.9531 best 1.6755 sigma 0.549 (4.3s)
+[fixed] gen   8 min 1.6620 med 2.0533 best 1.6620 sigma 0.532 (4.4s)
+[fixed] gen   9 min 1.6970 med 1.9888 best 1.6620 sigma 0.535 (4.4s)
+[fixed] gen  10 min 1.6716 med 1.8392 best 1.6620 sigma 0.534 (4.3s)
+[fixed] gen  11 min 1.7115 med 1.9274 best 1.6620 sigma 0.548 (4.4s)
+[fixed] gen  12 min 1.6745 med 1.8462 best 1.6620 sigma 0.533 (4.3s)
+[fixed] gen  13 min 1.6916 med 1.9648 best 1.6620 sigma 0.556 (4.3s)
+[fixed] gen  14 min 1.6772 med 1.8553 best 1.6620 sigma 0.512 (4.3s)
+[fixed] gen  15 min 1.6502 med 1.8129 best 1.6502 sigma 0.491 (4.3s)
+[fixed] gen  16 min 1.6901 med 1.7616 best 1.6502 sigma 0.482 (4.3s)
+[fixed] gen  17 min 1.6488 med 1.8770 best 1.6488 sigma 0.483 (4.4s)
+[fixed] gen  18 min 1.6173 med 1.7281 best 1.6173 sigma 0.481 (4.4s)
+[fixed] gen  19 min 1.6652 med 1.8081 best 1.6173 sigma 0.486 (4.7s)
+[fixed] gen  20 min 1.6255 med 1.7380 best 1.6173 sigma 0.509 (4.5s)
+[fixed] gen  21 min 1.6435 med 1.7861 best 1.6173 sigma 0.519 (4.3s)
+[fixed] gen  22 min 1.6015 med 1.7841 best 1.6015 sigma 0.563 (4.4s)
+[fixed] gen  23 min 1.5817 med 1.7418 best 1.5817 sigma 0.567 (4.3s)
+[fixed] gen  24 min 1.6069 med 1.9976 best 1.5817 sigma 0.564 (4.4s)
+[fixed] gen  25 min 1.6254 med 1.7609 best 1.5817 sigma 0.555 (4.4s)
+[fixed] gen  26 min 1.6069 med 1.7909 best 1.5817 sigma 0.526 (4.4s)
+[fixed] gen  27 min 1.6031 med 1.8154 best 1.5817 sigma 0.494 (4.5s)
+[fixed] gen  28 min 1.6382 med 1.7260 best 1.5817 sigma 0.451 (4.4s)
+[fixed] gen  29 min 1.6307 med 1.6862 best 1.5817 sigma 0.436 (4.3s)
+[fixed] gen  30 min 1.6154 med 1.6957 best 1.5817 sigma 0.379 (4.4s)
+[fixed] gen  31 min 1.6008 med 1.7295 best 1.5817 sigma 0.343 (4.4s)
+[fixed] gen  32 min 1.6054 med 1.6424 best 1.5817 sigma 0.325 (4.3s)
+[fixed] gen  33 min 1.5999 med 1.6420 best 1.5817 sigma 0.326 (4.7s)
+[fixed] gen  34 min 1.5971 med 1.6359 best 1.5817 sigma 0.331 (4.4s)
+[fixed] gen  35 min 1.5994 med 1.6533 best 1.5817 sigma 0.338 (4.4s)
+[fixed] gen  36 min 1.5951 med 1.6429 best 1.5817 sigma 0.336 (4.7s)
+[fixed] gen  37 min 1.5930 med 1.6241 best 1.5817 sigma 0.323 (4.3s)
+[fixed] gen  38 min 1.5957 med 1.6248 best 1.5817 sigma 0.325 (4.4s)
+[fixed] gen  39 min 1.5911 med 1.6208 best 1.5817 sigma 0.300 (4.5s)
+[fixed] gen  40 min 1.5958 med 1.6231 best 1.5817 sigma 0.276 (4.4s)
+[fixed] gen  41 min 1.5970 med 1.6194 best 1.5817 sigma 0.258 (4.4s)
+[fixed] gen  42 min 1.5894 med 1.6138 best 1.5817 sigma 0.242 (4.8s)
+[fixed] gen  43 min 1.5889 med 1.5991 best 1.5817 sigma 0.239 (4.4s)
+[fixed] gen  44 min 1.5906 med 1.6157 best 1.5817 sigma 0.233 (4.5s)
+[fixed] gen  45 min 1.5837 med 1.6019 best 1.5817 sigma 0.226 (4.5s)
+[fixed] gen  46 min 1.5851 med 1.6019 best 1.5817 sigma 0.220 (4.3s)
+[fixed] gen  47 min 1.5831 med 1.5981 best 1.5817 sigma 0.204 (4.3s)
+[fixed] gen  48 min 1.5812 med 1.6030 best 1.5812 sigma 0.193 (4.3s)
+[fixed] gen  49 min 1.5845 med 1.5960 best 1.5812 sigma 0.174 (4.2s)
+[fixed] gen  50 min 1.5760 med 1.5939 best 1.5760 sigma 0.159 (4.3s)
+[fixed] gen  51 min 1.5755 med 1.5904 best 1.5755 sigma 0.148 (4.3s)
+[fixed] gen  52 min 1.5757 med 1.5837 best 1.5755 sigma 0.137 (4.3s)
+[fixed] best train robust_score 1.5755 params {'alpha': 0.05480791951374533, 'beta': 0.07376912176879209, 'kp': 0.24745953763087963, 'lead': 0.21270245701401014, 'max_step': 8.962498994759645, 'reinit_gate': 24.583116477921276, 'db': 2.7620830390034183, 'alpha_hi': 0.6698686245810747, 'r0': 1.1510164973985426, 'v_init': 0.2707422413971481, 'd_hat': 1.0663834343837528}
+selected variant bank (train-only selection) params {'alpha': 0.1739757247021381, 'beta': 0.02878030466228259, 'kp': 1.0437201372622282, 'lead': 0.3091734336683323, 'max_step': 21.346184929193345, 'reinit_gate': 21.287022145736202, 'db': 3.213330539405359, 'alpha_hi': 0.5271264583781151, 'r0': 6.859558501308806, 'v_init': 0.36982807462844963, 'j_lam': 0.8133313259790966, 'hyst': 0.08252257147772886}
+reference train_delay0: avg MAE 1.795 | RMS 2.497 | osc 7.3% | cmd-rev 23.9% | step overshoot 5.80px (14.5%) settle 16.2f
+  stationary     MAE  0.404 RMS  0.643 P95   1.25 settle    0.0 osc   1.5% (  9.0) rev  71.6%
+  slow_strafe    MAE  2.552 RMS  2.863 P95   4.92 settle   39.6 osc   2.1% ( 12.4) rev   2.0%
+  fast_strafe    MAE  3.136 RMS  4.011 P95   7.24 settle  283.6 osc  16.6% ( 99.2) rev   5.6%
+  sine_wave      MAE  1.408 RMS  1.642 P95   2.85 settle   17.2 osc   3.3% ( 19.6) rev  15.0%
+  diagonal       MAE  2.493 RMS  3.257 P95   6.89 settle  101.0 osc  18.3% (109.2) rev   0.1%
+  step_response  MAE  0.780 RMS  2.567 P95   2.40 settle    0.0 osc   2.1% ( 12.4) rev  49.2%
+candidate train_delay0: avg MAE 1.275 | RMS 1.691 | osc 11.1% | cmd-rev 29.2% | step overshoot 1.00px (2.5%) settle 8.0f
+  stationary     MAE  0.730 RMS  0.999 P95   1.86 settle   14.0 osc   2.9% ( 17.4) rev  62.3%
+  slow_strafe    MAE  1.539 RMS  1.758 P95   2.92 settle   27.2 osc  11.8% ( 70.4) rev  11.5%
+  fast_strafe    MAE  1.521 RMS  2.170 P95   3.23 settle   45.6 osc  17.4% (103.8) rev  14.9%
+  sine_wave      MAE  1.661 RMS  1.876 P95   3.15 settle   35.8 osc   5.9% ( 35.0) rev  26.7%
+  diagonal       MAE  1.337 RMS  1.789 P95   3.20 settle   30.0 osc  25.8% (154.4) rev   0.0%
+  step_response  MAE  0.864 RMS  1.552 P95   2.19 settle   14.4 osc   3.0% ( 17.8) rev  59.9%
+reference train_delay1: avg MAE 1.898 | RMS 2.769 | osc 6.3% | cmd-rev 22.7% | step overshoot 8.20px (20.5%) settle 19.4f
+  stationary     MAE  0.377 RMS  0.622 P95   1.17 settle    0.0 osc   1.3% (  8.0) rev  69.7%
+  slow_strafe    MAE  2.573 RMS  2.996 P95   5.42 settle   45.2 osc   3.5% ( 20.8) rev   1.9%
+  fast_strafe    MAE  3.497 RMS  4.380 P95   7.31 settle  300.0 osc  11.0% ( 65.8) rev   4.5%
+  sine_wave      MAE  1.486 RMS  1.744 P95   3.04 settle   19.2 osc   3.6% ( 21.8) rev  13.4%
+  diagonal       MAE  2.535 RMS  3.400 P95   6.30 settle   40.0 osc  16.3% ( 97.4) rev   0.1%
+  step_response  MAE  0.920 RMS  3.475 P95   2.00 settle    0.0 osc   1.9% ( 11.2) rev  46.3%
+candidate train_delay1: avg MAE 1.405 | RMS 2.007 | osc 11.1% | cmd-rev 28.5% | step overshoot 1.20px (3.0%) settle 15.2f
+  stationary     MAE  0.816 RMS  1.069 P95   2.02 settle   15.2 osc   3.2% ( 19.2) rev  62.3%
+  slow_strafe    MAE  1.606 RMS  1.842 P95   3.10 settle   28.8 osc  11.8% ( 70.4) rev  11.6%
+  fast_strafe    MAE  1.669 RMS  2.381 P95   4.22 settle   41.8 osc  18.5% (110.8) rev  14.8%
+  sine_wave      MAE  1.838 RMS  2.062 P95   3.41 settle   32.8 osc   5.8% ( 34.8) rev  25.4%
+  diagonal       MAE  1.420 RMS  1.869 P95   3.29 settle   36.4 osc  23.9% (142.8) rev   0.0%
+  step_response  MAE  1.083 RMS  2.821 P95   2.31 settle   15.6 osc   3.3% ( 20.0) rev  57.1%
+reference train_delay2: avg MAE 2.326 | RMS 3.421 | osc 6.1% | cmd-rev 19.3% | step overshoot 16.80px (42.0%) settle 34.4f
+  stationary     MAE  0.470 RMS  0.716 P95   1.28 settle    0.0 osc   1.7% ( 10.4) rev  62.1%
+  slow_strafe    MAE  2.711 RMS  3.250 P95   5.87 settle   30.8 osc   5.6% ( 33.6) rev   2.0%
+  fast_strafe    MAE  4.448 RMS  5.761 P95  11.62 settle  273.8 osc   9.8% ( 58.4) rev   4.2%
+  sine_wave      MAE  1.691 RMS  1.977 P95   3.41 settle   36.2 osc   4.1% ( 24.6) rev  12.9%
+  diagonal       MAE  3.237 RMS  4.192 P95   6.98 settle  101.8 osc  13.1% ( 78.2) rev   0.1%
+  step_response  MAE  1.399 RMS  4.630 P95   5.25 settle    0.0 osc   2.2% ( 13.2) rev  34.3%
+candidate train_delay2: avg MAE 1.590 | RMS 2.373 | osc 11.4% | cmd-rev 26.8% | step overshoot 1.40px (3.5%) settle 19.0f
+  stationary     MAE  0.918 RMS  1.167 P95   2.18 settle   16.0 osc   3.8% ( 22.6) rev  58.1%
+  slow_strafe    MAE  1.707 RMS  1.978 P95   3.44 settle   27.8 osc  12.3% ( 73.8) rev  10.6%
+  fast_strafe    MAE  1.895 RMS  2.892 P95   5.59 settle   71.0 osc  19.1% (114.2) rev  13.9%
+  sine_wave      MAE  2.042 RMS  2.288 P95   3.80 settle   37.0 osc   5.9% ( 35.0) rev  23.4%
+  diagonal       MAE  1.590 RMS  2.195 P95   4.05 settle   44.8 osc  23.5% (140.4) rev   0.0%
+  step_response  MAE  1.389 RMS  3.716 P95   2.84 settle   18.2 osc   4.0% ( 23.8) rev  54.6%
+reference test_delay0: avg MAE 1.868 | RMS 2.562 | osc 7.2% | cmd-rev 23.9% | step overshoot 5.20px (13.0%) settle 18.3f
+  stationary     MAE  0.384 RMS  0.642 P95   1.21 settle    0.0 osc   1.7% ( 10.4) rev  70.0%
+  slow_strafe    MAE  2.634 RMS  2.946 P95   5.02 settle  120.5 osc   3.0% ( 18.0) rev   2.5%
+  fast_strafe    MAE  3.223 RMS  4.045 P95   7.98 settle  261.7 osc  16.1% ( 96.2) rev   4.9%
+  sine_wave      MAE  1.380 RMS  1.585 P95   2.73 settle   16.6 osc   3.6% ( 21.5) rev  16.7%
+  diagonal       MAE  2.775 RMS  3.593 P95   7.61 settle   78.0 osc  16.9% (101.0) rev   0.3%
+  step_response  MAE  0.812 RMS  2.561 P95   2.51 settle    0.0 osc   2.0% ( 12.2) rev  49.2%
+candidate test_delay0: avg MAE 1.287 | RMS 1.780 | osc 11.0% | cmd-rev 30.3% | step overshoot 1.40px (3.5%) settle 10.5f
+  stationary     MAE  0.680 RMS  0.934 P95   1.75 settle    9.8 osc   3.3% ( 20.0) rev  67.6%
+  slow_strafe    MAE  1.590 RMS  1.826 P95   3.20 settle   33.8 osc  10.5% ( 62.5) rev  10.9%
+  fast_strafe    MAE  1.635 RMS  2.614 P95   4.43 settle   38.8 osc  17.8% (106.7) rev  15.5%
+  sine_wave      MAE  1.626 RMS  1.833 P95   3.07 settle   17.8 osc   5.6% ( 33.4) rev  27.7%
+  diagonal       MAE  1.399 RMS  1.989 P95   3.83 settle   29.9 osc  25.1% (149.8) rev   0.1%
+  step_response  MAE  0.792 RMS  1.486 P95   1.98 settle   11.8 osc   3.5% ( 21.0) rev  60.3%
+reference test_delay1: avg MAE 1.974 | RMS 2.817 | osc 6.1% | cmd-rev 22.8% | step overshoot 6.60px (16.5%) settle 14.7f
+  stationary     MAE  0.436 RMS  0.696 P95   1.17 settle    0.0 osc   1.8% ( 10.6) rev  66.0%
+  slow_strafe    MAE  2.555 RMS  2.925 P95   5.22 settle   66.3 osc   3.9% ( 23.3) rev   2.3%
+  fast_strafe    MAE  3.684 RMS  4.477 P95   7.96 settle  280.7 osc   9.9% ( 59.3) rev   4.3%
+  sine_wave      MAE  1.472 RMS  1.699 P95   3.00 settle   20.9 osc   3.9% ( 23.2) rev  16.1%
+  diagonal       MAE  2.739 RMS  3.650 P95   7.60 settle  107.9 osc  15.0% ( 89.5) rev   0.1%
+  step_response  MAE  0.959 RMS  3.456 P95   2.01 settle    0.0 osc   2.1% ( 12.5) rev  47.9%
+candidate test_delay1: avg MAE 1.423 | RMS 2.132 | osc 10.8% | cmd-rev 27.9% | step overshoot 1.80px (4.5%) settle 12.9f
+  stationary     MAE  0.762 RMS  1.018 P95   1.92 settle   11.2 osc   3.6% ( 21.6) rev  60.9%
+  slow_strafe    MAE  1.654 RMS  1.926 P95   3.47 settle   35.7 osc  10.4% ( 62.0) rev  10.7%
+  fast_strafe    MAE  1.788 RMS  2.839 P95   5.37 settle   35.8 osc  18.0% (107.7) rev  14.7%
+  sine_wave      MAE  1.768 RMS  1.987 P95   3.25 settle   26.7 osc   5.9% ( 35.0) rev  25.6%
+  diagonal       MAE  1.538 RMS  2.225 P95   4.65 settle   34.9 osc  23.0% (137.8) rev   0.1%
+  step_response  MAE  1.028 RMS  2.795 P95   2.54 settle   14.4 osc   3.9% ( 23.4) rev  55.2%
+reference test_delay2: avg MAE 2.372 | RMS 3.411 | osc 5.6% | cmd-rev 20.0% | step overshoot 14.20px (35.5%) settle 24.7f
+  stationary     MAE  0.538 RMS  0.794 P95   1.37 settle    0.0 osc   1.9% ( 11.4) rev  57.9%
+  slow_strafe    MAE  2.754 RMS  3.249 P95   6.02 settle   55.2 osc   4.5% ( 26.9) rev   2.3%
+  fast_strafe    MAE  4.505 RMS  5.641 P95  10.67 settle  291.0 osc   9.4% ( 56.0) rev   3.8%
+  sine_wave      MAE  1.589 RMS  1.850 P95   3.30 settle   19.9 osc   4.0% ( 24.1) rev  14.7%
+  diagonal       MAE  3.501 RMS  4.461 P95   8.72 settle  203.5 osc  11.6% ( 69.6) rev   0.1%
+  step_response  MAE  1.347 RMS  4.473 P95   3.69 settle    0.0 osc   2.4% ( 14.2) rev  41.2%
+candidate test_delay2: avg MAE 1.576 | RMS 2.459 | osc 10.6% | cmd-rev 27.2% | step overshoot 2.00px (5.0%) settle 15.6f
+  stationary     MAE  0.795 RMS  1.053 P95   2.04 settle   13.1 osc   3.7% ( 22.2) rev  60.3%
+  slow_strafe    MAE  1.762 RMS  2.082 P95   3.81 settle   35.0 osc  10.8% ( 64.3) rev  10.5%
+  fast_strafe    MAE  2.013 RMS  3.281 P95   7.65 settle   48.5 osc  16.8% (100.7) rev  14.1%
+  sine_wave      MAE  1.942 RMS  2.178 P95   3.58 settle   34.3 osc   5.5% ( 32.9) rev  24.3%
+  diagonal       MAE  1.715 RMS  2.506 P95   5.81 settle   38.2 osc  22.6% (134.9) rev   0.1%
+  step_response  MAE  1.229 RMS  3.653 P95   2.82 settle   18.0 osc   4.0% ( 23.8) rev  53.6%
+robust_score {'train': {'reference': 2.464180400440109, 'candidate': 1.4831706222798589}, 'test': {'reference': 2.4560478461199087, 'candidate': 1.5184223622655542}}
+ablation full                         score 1.4832 mae d0=1.275 d1=1.405 d2=1.590
+ablation no_class_gate                score 1.5936 mae d0=1.371 d1=1.502 d2=1.693
+ablation no_coast                     score 1.5395 mae d0=1.328 d1=1.459 d2=1.634
+ablation no_reinit                    score 1.7863 mae d0=1.339 d1=1.448 d2=1.632
+ablation no_softdeadzone_db0          score 1.9447 mae d0=1.473 d1=1.612 d2=1.775
+ablation no_adaptive_alpha            score 1.5505 mae d0=1.338 d1=1.476 d2=1.646
+ablation lead0                        score 1.6901 mae d0=1.498 d1=1.617 d2=1.775
+ablation no_two_point_vinit           score 1.5722 mae d0=1.341 d1=1.496 d2=1.709
+ablation fixed_D0_same_params         score 4.3743 mae d0=1.225 d1=1.967 d2=7.311
+ablation fixed_D1_same_params         score 3.0883 mae d0=3.368 d1=1.398 d2=1.712
+ablation fixed_D2_same_params         score 3.4361 mae d0=2.891 d1=2.227 d2=1.582
+trace step_response d0 reference
+  ex : +0.0 +0.0 +0.0 +0.0 +0.0 +31.0 +20.0 +21.0 +12.0 +10.0 +9.0 +4.0 +4.0 +2.0 +0.0 +0.0 +0.0 -2.0 -2.0 -2.0 -3.0 -3.0 -2.0 -2.0 -2.0 -2.0 -2.0 -1.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0
+  cmd: 0 0 0 0 0 9 11 -1 9 2 1 5 0 2 2 0 0 2 0 0 1 0 -1 0 0 0 0 -1 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+trace step_response d0 candidate
+  ex : -1.0 -1.0 -1.0 -1.0 -1.0 +18.0 +0.0 +0.0 +0.0 -1.0 -2.0 -2.0 -2.0 -2.0 -2.0 -2.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0
+  cmd: 0 0 0 0 0 21 18 0 0 1 1 0 0 0 0 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+trace step_response d2 reference
+  ex : +0.0 +0.0 +0.0 +0.0 +0.0 +40.0 +40.0 +31.0 +20.0 +10.0 +1.0 +0.0 -2.0 -2.0 -1.0 +1.0 +1.0 +1.0 +1.0 +2.0 +2.0 +2.0 +2.0 +2.0 +2.0 +2.0 +2.0 +2.0 +2.0 +2.0 +2.0 +2.0 +2.0 +2.0 +2.0 +1.0 +1.0 +1.0 +0.0 +0.0 +0.0 +0.0 +0.0 -1.0 -1.0 -1.0 -1.0 -1.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0
+  cmd: 0 0 0 0 0 9 11 10 9 1 2 0 -1 -2 0 0 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 1 0 0 0 0 1 0 0 0 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0
+trace step_response d2 candidate
+  ex : -1.0 -1.0 -1.0 -1.0 -1.0 +39.0 +40.0 +19.0 +1.0 -1.0 -2.0 -2.0 -3.0 -3.0 -3.0 -3.0 -2.0 -2.0 -2.0 -2.0 -2.0 -2.0 -2.0 -2.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +0.0 +1.0 +1.0
+  cmd: 0 0 0 0 -1 21 18 2 1 0 1 0 0 0 -1 0 0 0 0 0 0 0 -1 0 0 0 0 0 0 0 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -1 0 0 1
+trace fast_strafe d0 reference
+  ex : -6.0 -5.0 -3.0 -6.0 -5.0 -2.0 -6.0 -4.0 -4.0 -7.0 -6.0 -3.0 -5.0 -5.0 -2.0 +4.0 +0.0 -4.0 +2.0 -1.0 -5.0 +1.0 +1.0 -3.0 +0.0 -1.0 -4.0 +0.0 +0.0 -3.0 +0.0 -1.0 -3.0 -2.0 -3.0 -5.0 -3.0 +3.0 -1.0 -4.0 +2.0 -5.0 -6.0 +1.0 -5.0 -2.0 +1.0 -2.0 -2.0 +0.0 +6.0 +1.0 -1.0 +4.0 +0.0 -3.0 +2.0 -1.0 -5.0 -1.0
+  cmd: 8 5 4 9 5 3 10 4 6 9 5 3 8 6 3 0 10 10 0 9 10 0 6 10 3 7 9 2 6 9 3 7 8 5 7 8 4 0 10 9 0 13 7 -1 12 3 3 9 6 4 0 11 8 1 10 9 1 9 10 2
+trace fast_strafe d0 candidate
+  ex : -1.0 -1.0 -0.0 -0.0 -1.0 -0.0 -0.0 +0.0 -2.0 -3.0 -2.0 -1.0 -1.0 -1.0 -0.0 -1.0 -0.0 -1.0 -1.0 -1.0 -0.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 +0.0 -1.0 -1.0 -1.0 +0.0 -2.0 +0.0 -2.0 +0.0 -2.0 +0.0 +0.0 -1.0 +0.0 -2.0 +0.0 +0.0 +0.0 +0.0 +1.0 +0.0 -1.0 +0.0 -1.0 +0.0 +0.0 -1.0 +0.0 +1.0 +0.0 -2.0 -2.0
+  cmd: 6 6 5 6 7 5 6 6 8 7 5 5 6 6 5 7 5 7 6 6 5 7 6 6 6 6 6 6 5 7 6 6 5 8 4 8 4 8 4 6 7 5 8 4 6 6 6 5 7 7 5 7 5 6 7 5 5 7 8 6
+trace fast_strafe d2 reference
+  ex : +4.0 +0.0 -1.0 -2.0 -7.0 -5.0 -7.0 -9.0 -6.0 -4.0 -8.0 -5.0 -4.0 -6.0 -2.0 +0.0 -1.0 +5.0 +4.0 +0.0 +2.0 -2.0 -6.0 -5.0 -8.0 -11.0 -8.0 -9.0 -9.0 -4.0 -1.0 -3.0 +2.0 +3.0 +1.0 +1.0 +1.0 -3.0 -3.0 +3.0 -1.0 -3.0 +2.0 -4.0 -5.0 -1.0 -6.0 -2.0 -0.0 -3.0 -2.0 -1.0 +5.0 +1.0 -1.0 +4.0 -0.0 -4.0 +1.0 -2.0
+  cmd: 7 7 11 4 8 8 3 4 10 3 5 8 2 4 7 0 7 10 4 10 10 5 9 9 3 7 6 1 3 8 1 5 8 6 6 10 6 0 10 8 1 12 7 2 11 2 4 9 5 5 0 10 8 1 10 10 1 9 10 4
+trace fast_strafe d2 candidate
+  ex : +4.0 -0.0 -1.0 -1.0 +1.0 -0.0 -1.0 -0.0 -0.0 +1.0 -3.0 -1.0 -3.0 -1.0 -1.0 -0.0 -1.0 -0.0 -0.0 -1.0 -0.0 -2.0 -0.0 -1.0 -0.0 -2.0 -1.0 -1.0 -1.0 -0.0 -1.0 -0.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 -1.0 +0.0 +0.0 +0.0 -2.0 -1.0 +0.0 +1.0 +0.0 +1.0 +0.0 +0.0 -1.0 +0.0 -1.0 +0.0 +0.0 +0.0 +0.0 +1.0
+  cmd: 7 6 4 7 7 5 6 5 10 4 8 4 6 5 7 5 6 7 5 8 4 7 5 8 5 6 6 5 7 5 7 6 6 6 6 6 6 6 6 5 6 6 8 5 5 5 7 5 7 6 7 5 7 5 6 6 6 5 9 6
+test MAE change % {0: -31.104744590975248, 1: -27.917590992546153, 2: -33.569704623557364}  (wrote /home/taeho/portfolio/inferencetool/.claude/worktrees/agent-a78a804e22d04958c/bench/closedloop/experiment_smith_results.json, 768s)
