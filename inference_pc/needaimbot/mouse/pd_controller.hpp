@@ -1,8 +1,8 @@
 #pragma once
 
-// Nonlinear P(D) aim controller: owns the tuned gains (kp/kd/softness per aim
-// profile) and the user-facing config knobs, with JSON load/save/print.
-// Internal tuned constants live in pd_controller.cuh as __device__ constexpr.
+// Hybrid-C aim controller host config: owns the CMA-ES-optimised gains and
+// user-facing config knobs, with JSON load/save/print.
+// The GPU-side algorithm lives in pd_controller.cuh.
 
 #include <algorithm>
 #include <iostream>
@@ -12,137 +12,132 @@
 
 namespace pd_controller {
 
-struct Gains {
-    float kp_x = 0.55f;
-    float kp_y = 0.6f;
-    float softness_x = 11.0f;
-    float softness_y = 10.0f;
-    float kd_x = 0.18f;
-    float kd_y = 0.22f;
-};
-
 class Settings {
 public:
-    Gains right{0.638f, 0.447f, 1.66f, 11.50f, 0.0025f, 0.005f};
-    Gains thumb{0.709f, 0.408f, 4.66f, 9.77f, 0.02f, 0.082f};
+    // --- Alpha-beta filter ---
+    float alpha = 0.110f;
+    float beta = 0.003f;
+    float v_init = 0.545f;
+    float alpha_hi = 0.459f;
+    float r0 = 9.216f;
+    float reinit_gate = 25.86f;
+    float j_lam = 0.706f;
+    float hyst = 0.213f;
+    int growing_memory = 1;
 
-    float inflight_deadtime_frames = 3.98f;
-    float ff_gain = 0.653f;
-    float predict_frames = 5.84f;
+    // --- Biquad ---
+    float biq_b1 = 1.878f;
+    float biq_b2 = 0.968f;
+    float biq_a1 = 1.300f;
+    float biq_a2 = 0.961f;
+    float w_biq = 0.067f;
+
+    // --- Control law ---
+    float kp = 0.412f;
+    float lead = 0.832f;
+    float db = 1.228f;
+    float geq = 0.453f;
+    float max_step = 26.5f;
+
+    // --- Infrastructure ---
     float aim_y_scale = 1.0f;
-    float max_step = 9.92f;
-    float oneeuro_min_cutoff = 0.034f;
-    float oneeuro_beta = 0.008f;
 
-    // IoU stickiness threshold is passed separately to the kernel.
     static constexpr float kIouStickinessThreshold = 0.3f;
 
-    gpa::AimConfig rightGpuConfig() const { return toGpuConfig(right); }
-    gpa::AimConfig thumbGpuConfig() const { return toGpuConfig(thumb); }
+    gpa::AimConfig gpuConfig() const {
+        gpa::AimConfig c;
+        c.alpha = alpha;
+        c.beta = beta;
+        c.v_init = v_init;
+        c.alpha_hi = alpha_hi;
+        c.r0 = r0;
+        c.reinit_gate = reinit_gate;
+        c.j_lam = j_lam;
+        c.hyst = hyst;
+        c.growing_memory = growing_memory;
+        c.biq_b1 = biq_b1;
+        c.biq_b2 = biq_b2;
+        c.biq_a1 = biq_a1;
+        c.biq_a2 = biq_a2;
+        c.w_biq = w_biq;
+        c.kp = kp;
+        c.lead = lead;
+        c.db = db;
+        c.geq = geq;
+        c.max_step = max_step;
+        c.aim_y_scale = aim_y_scale;
+        return c;
+    }
+
+    // Legacy compatibility: rightGpuConfig/thumbGpuConfig both return the same
+    // config since Hybrid-C uses a single gain set.
+    gpa::AimConfig rightGpuConfig() const { return gpuConfig(); }
+    gpa::AimConfig thumbGpuConfig() const { return gpuConfig(); }
 
     void load(const nlohmann::json& j) {
-        if (j.contains("aim_kp_x")) right.kp_x = j["aim_kp_x"];
-        if (j.contains("aim_kp_y")) right.kp_y = j["aim_kp_y"];
-        if (j.contains("aim_softness_x")) right.softness_x = j["aim_softness_x"];
-        if (j.contains("aim_softness_y")) right.softness_y = j["aim_softness_y"];
-        if (j.contains("aim_kd_x")) right.kd_x = j["aim_kd_x"];
-        if (j.contains("aim_kd_y")) right.kd_y = j["aim_kd_y"];
+        if (j.contains("aim_alpha")) alpha = j["aim_alpha"];
+        if (j.contains("aim_beta")) beta = j["aim_beta"];
+        if (j.contains("aim_v_init")) v_init = j["aim_v_init"];
+        if (j.contains("aim_alpha_hi")) alpha_hi = j["aim_alpha_hi"];
+        if (j.contains("aim_r0")) r0 = j["aim_r0"];
+        if (j.contains("aim_reinit_gate")) reinit_gate = j["aim_reinit_gate"];
+        if (j.contains("aim_j_lam")) j_lam = j["aim_j_lam"];
+        if (j.contains("aim_hyst")) hyst = j["aim_hyst"];
+        if (j.contains("aim_growing_memory")) growing_memory = j["aim_growing_memory"].get<int>();
 
-        if (j.contains("thumb_aim_kp_x")) thumb.kp_x = j["thumb_aim_kp_x"];
-        if (j.contains("thumb_aim_kp_y")) thumb.kp_y = j["thumb_aim_kp_y"];
-        thumb.softness_x = j.contains("thumb_aim_softness_x")
-                                ? j["thumb_aim_softness_x"].get<float>()
-                                : right.softness_x;
-        thumb.softness_y = j.contains("thumb_aim_softness_y")
-                                ? j["thumb_aim_softness_y"].get<float>()
-                                : right.softness_y;
-        thumb.kd_x = j.contains("thumb_aim_kd_x")
-                         ? j["thumb_aim_kd_x"].get<float>()
-                         : right.kd_x;
-        thumb.kd_y = j.contains("thumb_aim_kd_y")
-                         ? j["thumb_aim_kd_y"].get<float>()
-                         : right.kd_y;
+        if (j.contains("aim_biq_b1")) biq_b1 = j["aim_biq_b1"];
+        if (j.contains("aim_biq_b2")) biq_b2 = j["aim_biq_b2"];
+        if (j.contains("aim_biq_a1")) biq_a1 = j["aim_biq_a1"];
+        if (j.contains("aim_biq_a2")) biq_a2 = j["aim_biq_a2"];
+        if (j.contains("aim_w_biq")) w_biq = j["aim_w_biq"];
 
-        if (j.contains("inflight_deadtime_frames")) {
-            const float v = j["inflight_deadtime_frames"];
-            inflight_deadtime_frames = std::clamp(v, 0.0f, 4.0f);
-        }
-        if (j.contains("ff_gain")) ff_gain = j["ff_gain"];
-        if (j.contains("predict_frames")) {
-            const float v = j["predict_frames"];
-            predict_frames = std::clamp(v, 0.0f, 6.0f);
-        }
-        if (j.contains("aim_y_scale")) {
-            const float v = j["aim_y_scale"];
-            aim_y_scale = std::clamp(v, 0.0f, 4.0f);
-        }
+        if (j.contains("aim_kp")) kp = j["aim_kp"];
+        if (j.contains("aim_lead")) lead = j["aim_lead"];
+        if (j.contains("aim_db")) db = j["aim_db"];
+        if (j.contains("aim_geq")) geq = j["aim_geq"];
         if (j.contains("aim_max_step")) max_step = j["aim_max_step"];
-        if (j.contains("oneeuro_min_cutoff")) oneeuro_min_cutoff = j["oneeuro_min_cutoff"];
-        if (j.contains("oneeuro_beta")) oneeuro_beta = j["oneeuro_beta"];
+
+        if (j.contains("aim_y_scale")) {
+            aim_y_scale = std::clamp(j["aim_y_scale"].get<float>(), 0.0f, 4.0f);
+        }
     }
 
     void save(nlohmann::json& j) const {
-        j["aim_kp_x"] = right.kp_x;
-        j["aim_kp_y"] = right.kp_y;
-        j["aim_softness_x"] = right.softness_x;
-        j["aim_softness_y"] = right.softness_y;
-        j["aim_kd_x"] = right.kd_x;
-        j["aim_kd_y"] = right.kd_y;
-        j["thumb_aim_kp_x"] = thumb.kp_x;
-        j["thumb_aim_kp_y"] = thumb.kp_y;
-        j["thumb_aim_softness_x"] = thumb.softness_x;
-        j["thumb_aim_softness_y"] = thumb.softness_y;
-        j["thumb_aim_kd_x"] = thumb.kd_x;
-        j["thumb_aim_kd_y"] = thumb.kd_y;
+        j["aim_alpha"] = alpha;
+        j["aim_beta"] = beta;
+        j["aim_v_init"] = v_init;
+        j["aim_alpha_hi"] = alpha_hi;
+        j["aim_r0"] = r0;
+        j["aim_reinit_gate"] = reinit_gate;
+        j["aim_j_lam"] = j_lam;
+        j["aim_hyst"] = hyst;
+        j["aim_growing_memory"] = growing_memory;
 
-        j["inflight_deadtime_frames"] = inflight_deadtime_frames;
-        j["ff_gain"] = ff_gain;
-        j["predict_frames"] = predict_frames;
-        j["aim_y_scale"] = aim_y_scale;
+        j["aim_biq_b1"] = biq_b1;
+        j["aim_biq_b2"] = biq_b2;
+        j["aim_biq_a1"] = biq_a1;
+        j["aim_biq_a2"] = biq_a2;
+        j["aim_w_biq"] = w_biq;
+
+        j["aim_kp"] = kp;
+        j["aim_lead"] = lead;
+        j["aim_db"] = db;
+        j["aim_geq"] = geq;
         j["aim_max_step"] = max_step;
-        j["oneeuro_min_cutoff"] = oneeuro_min_cutoff;
-        j["oneeuro_beta"] = oneeuro_beta;
+        j["aim_y_scale"] = aim_y_scale;
     }
 
     void print() const {
-        std::cout << "[Config] Right-click P: Kp(" << right.kp_x << "," << right.kp_y
-                  << ") Softness(" << right.softness_x << "," << right.softness_y
-                  << ") Kd(" << right.kd_x << "," << right.kd_y << ")" << std::endl;
-        std::cout << "[Config] Thumb P: Kp(" << thumb.kp_x << "," << thumb.kp_y
-                  << ") Softness(" << thumb.softness_x << "," << thumb.softness_y
-                  << ") Kd(" << thumb.kd_x << "," << thumb.kd_y << ")" << std::endl;
-        std::cout << "[Config] Dead-time: lag=" << inflight_deadtime_frames
-                  << " frames" << std::endl;
-        std::cout << "[Config] Lead ff_gain: "
-                  << (ff_gain > 0.0f ? std::to_string(ff_gain) : std::string("OFF"))
-                  << std::endl;
-        std::cout << "[Config] Predict frames: "
-                  << (predict_frames > 0.0f ? std::to_string(predict_frames) : std::string("OFF"))
-                  << std::endl;
+        std::cout << "[Config] Hybrid-C: alpha=" << alpha
+                  << " beta=" << beta << " kp=" << kp
+                  << " geq=" << geq << " db=" << db << std::endl;
+        std::cout << "[Config] Lead: " << lead
+                  << " max_step: " << max_step
+                  << " growing_memory: " << growing_memory << std::endl;
+        std::cout << "[Config] Biquad: b1=" << biq_b1
+                  << " b2=" << biq_b2 << " a1=" << biq_a1
+                  << " a2=" << biq_a2 << " w=" << w_biq << std::endl;
         std::cout << "[Config] Vertical assist scale: " << aim_y_scale << std::endl;
-        std::cout << "[Config] Aim max step: " << max_step
-                  << (max_step > 0.0f ? " px/frame" : " (disabled)") << std::endl;
-        std::cout << "[Config] One Euro: min_cutoff=" << oneeuro_min_cutoff
-                  << ", beta=" << oneeuro_beta << std::endl;
-    }
-
-private:
-    gpa::AimConfig toGpuConfig(const Gains& gains) const {
-        gpa::AimConfig aim;
-        aim.kp_x = gains.kp_x;
-        aim.kp_y = gains.kp_y;
-        aim.p_softness_x = gains.softness_x;
-        aim.p_softness_y = gains.softness_y;
-        aim.kd_x = gains.kd_x;
-        aim.kd_y = gains.kd_y;
-        aim.deadtime_frames = inflight_deadtime_frames;
-        aim.ff_gain = ff_gain;
-        aim.predict_frames = predict_frames;
-        aim.aim_y_scale = aim_y_scale;
-        aim.max_step = max_step;
-        aim.oneeuro_min_cutoff = oneeuro_min_cutoff;
-        aim.oneeuro_beta = oneeuro_beta;
-        return aim;
     }
 };
 

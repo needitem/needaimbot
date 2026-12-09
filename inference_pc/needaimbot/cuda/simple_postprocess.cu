@@ -529,9 +529,7 @@ fusedPostprocessKernel(
         d_aim_state->residual_x = 0.0f;
         d_aim_state->residual_y = 0.0f;
         d_aim_state->frames_since_seen = 0;
-        d_aim_state->has_track = 0;  // target fully lost -> next detection is a fresh acquire
-        d_aim_state->vel_x = 0.0f;   // stale velocity must not lead the next target
-        d_aim_state->vel_y = 0.0f;
+        d_aim_state->has_track = 0;
         d_aim_state->prev_class = -1;
         d_aim_state->h_ema = 0.0f;   // belongs to the lost box; reseed on re-acquire
         // Emit nothing, and say so in the ring. The bridge path above already did
@@ -547,7 +545,7 @@ fusedPostprocessKernel(
 
     // A different enemy is a fresh acquire, even when a target was already being
     // tracked. Without this, stickiness failing and the nearest-candidate rule
-    // landing on another target carried the previous track's One Euro state,
+    // landing on another target carried the previous track's filter state,
     // velocity and height EMA straight onto the new box - the filters then spent
     // their whole memory dragging the aim across the gap between two objects.
     // The test is deliberately conservative: only a candidate with NO overlap and
@@ -559,8 +557,6 @@ fusedPostprocessKernel(
             d_aim_config ? d_aim_config->distance_stickiness_factor : 0.0f);
         if (!(continuity > 0.0f)) {
             d_aim_state->has_track = 0;
-            d_aim_state->vel_x = 0.0f;
-            d_aim_state->vel_y = 0.0f;
             d_aim_state->prev_class = -1;
             d_aim_state->h_ema = 0.0f;
             d_aim_state->residual_x = 0.0f;
@@ -603,9 +599,9 @@ fusedPostprocessKernel(
         }
     }
 
-    // The actual PD controller math (One Euro pre-filter, drift tracking,
-    // nonlinear P+D convergence, max-step clamp, integer delta) lives
-    // in pd_controller.cuh; this kernel only prepares its inputs and dispatches
+    // The Hybrid-C controller (Smith predictor + alpha-beta filter +
+    // SMC feedforward, max-step clamp, integer delta) lives in
+    // pd_controller.cuh; this kernel only prepares its inputs and dispatches
     // the result below.
     int emit_dx = 0, emit_dy = 0;
     computeAimMovement(raw_center_x, raw_center_y, screen_center_x, screen_center_y,
