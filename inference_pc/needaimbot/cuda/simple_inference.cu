@@ -547,8 +547,8 @@ inline bool nearlyEqual(float a, float b) {
 }
 
 // Bytewise so a newly added AimConfig field can never be silently left out of
-// the upload-skip check (which once missed sem/jcad/pags_enabled). AimConfig is
-// all 4-byte float/int fields with no padding; an exact-equality skip is fine.
+// the upload-skip check. AimConfig is all 4-byte float/int fields with no
+// padding; an exact-equality skip is fine.
 static_assert(std::is_trivially_copyable<AimConfig>::value, "AimConfig must be memcmp-able");
 inline bool aimConfigEqual(const AimConfig& a, const AimConfig& b) {
     return std::memcmp(&a, &b, sizeof(AimConfig)) == 0;

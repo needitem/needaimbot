@@ -593,9 +593,6 @@ int main(int argc, char* argv[]) {
     // submitMutex, so no atomics needed. shouldInfer() returns whether to run
     // inference for this frame given the live aim state and the keep-warm tail;
     // it refreshes lastAimingActive whenever aiming is truly active.
-    // Per-frame dead-time adaptation state (see the deadtimeAdaptive block in
-    // trySubmitLatestFrame). Same serialization as lastAimingActive below:
-    // written/read only inside trySubmitLatestFrame, which submitMutex serializes.
     int64_t prevCaptureUnixMicros = 0;
     double framePeriodUsEma = 0.0;
     // How many plausible gaps the EMA has seen. The rescale itself uses the estimate
@@ -791,8 +788,7 @@ int main(int argc, char* argv[]) {
                           << std::defaultfloat << std::endl;
             }
         }
-        // Outside both blocks: the period estimate above needs this every frame, not
-        // only when adaptive dead-time happens to be enabled.
+        // Period estimate for rate-adaptive gain scaling.
         if (acquiredCaptureUnixMicros != 0) {
             prevCaptureUnixMicros = static_cast<int64_t>(acquiredCaptureUnixMicros);
         }
@@ -958,14 +954,7 @@ int main(int argc, char* argv[]) {
         // Keep the game<->inference clock offset fresh. Self-throttled to ~10/s,
         // so calling it every ~1ms tick is cheap (~400 B/s).
         //
-        // This started out as E2E-latency instrumentation, hence the perf_stats
-        // gate. deadtime_adaptive later came to depend on the same offset - it
-        // needs the capture timestamp in our clock to know how stale a frame is -
-        // and the gate did not move with it. The result was that the adaptive
-        // dead-time block bailed on !offsetValid in every normal run and only
-        // worked while measuring, which is the one time it does not matter. The
-        // gains were retuned assuming it was on.
-        if (cfg.perfStatsEnabled || cfg.deadtimeAdaptive) {
+        if (cfg.perfStatsEnabled) {
             udpCapture.SendClockSyncPing();
         }
 

@@ -48,8 +48,6 @@
     "calibration_log_path": "calib.csv",
     "calibration_step_px": 0,
     "calibration_step_period_ms": 250,
-    "deadtime_adaptive": true,
-    "inflight_deadtime_ms": 10.2,
     "aim_y_scale": 0.1,
     "aim_alpha": 0.11,
     "aim_beta": 0.003,
