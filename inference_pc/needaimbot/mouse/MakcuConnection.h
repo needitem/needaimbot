@@ -17,9 +17,17 @@
 class MakcuConnection
 {
 public:
-    MakcuConnection(const std::string& port, unsigned int baud_rate);
+    // realtime_thread gates the button listener's SCHED_FIFO request (wire it to
+    // realtime_threads_enabled). It is a constructor argument, not a setter,
+    // because the listener thread is started inside the constructor. Defaults to
+    // true so existing call sites keep their previous (always-FIFO) behavior.
+    MakcuConnection(const std::string& port, unsigned int baud_rate,
+                    bool realtime_thread = true);
     ~MakcuConnection();
 
+    // True while the device is connected. Goes false on a detected disconnect
+    // (button mask is then forced to 0 and move() drops commands); the listener
+    // thread reopens the port about once per second and sets it true again.
     bool isOpen() const;
     // move() always uses the ASCII "km.move(x,y)\r\n" encoding. The MAKCU binary
     // move frame was tried and deliberately dropped: every binary setter echoes
@@ -43,15 +51,27 @@ private:
     void listeningThreadFunc();
 
     bool initializeMakcuConnection();
+    int openAndHandshake(bool verbose);
+    void enableButtonStreaming(int fd);
+    bool tryReconnect();
+    void markDisconnected(const char* source, int err);
+    void releaseButtons();
+    void logWriteFailure(int err);
     void cleanup();
     void closeHandle();
 
-    bool configurePort(int baud_rate);
+    bool configurePort(int fd, int baud_rate, bool verbose);
 
+    // Written only by the constructor/cleanup (listener not running) and by the
+    // listener thread under write_mutex_; senders read it only under
+    // write_mutex_, so a closed fd number can never be reused by a sender.
     int serial_fd_;
-    struct termios tty_config_;
 
     std::atomic<bool> is_open_;
+    const bool realtime_thread_;
+    // Throttle for the generic "write failed" log (any thread may hit it).
+    std::atomic<int64_t> last_write_error_log_ns_{0};
+    std::atomic<uint32_t> suppressed_write_errors_{0};
     std::atomic<bool> listening_;
     std::atomic<uint8_t> button_mask_{0};
     std::atomic<uint64_t> button_sequence_{0};
