@@ -8,10 +8,6 @@
   키                      320            160
   --------------------------------------------------
   pre_capture_shapes     [[320,320]]    [[160,160]]
-  aim_softness_x/y       8.6 / 6.57     8.6 / 13.14
-  thumb_softness_x/y     4.66 / 9.77    9.32 / 19.54
-  lead_vgate             14.79          14.79
-  lead_err_gate          22.25          22.25
   conf_threshold         0.15           0.25
   head_aim_point         1.0            0.601
   body_aim_point         0.21           0.15
@@ -20,12 +16,9 @@
 ### 두 프리셋이 공유하는 값 (여기가 갈리면 `preset.sh show` 가 잡는다)
 
 ```
-  aim_kp_x=0.765  aim_kp_y=0.698  aim_kd_x=0.052  aim_kd_y=0.037
-  aim_max_step=19.56  thumb_aim_kp_x=0.709  thumb_aim_kp_y=0.408
-  thumb_aim_kd_x=0.02  thumb_aim_kd_y=0.082  inflight_deadtime_frames=2.85
-  deadtime_adaptive=True  ff_gain=1.7  ff_v_ema=0.235  predict_frames=3.18
-  oneeuro_min_cutoff=0.084  oneeuro_beta=0.02  aim_h_ema=0.2
-  class_switch_reject=True  head_deprioritized=True  config_version=6
+  aim_alpha=0.11  aim_beta=0.003  aim_kp=0.412  aim_geq=0.453  aim_db=1.228
+  aim_lead=0.832  aim_max_step=26.5  aim_w_biq=0.067  aim_h_ema=None
+  class_switch_reject=None  head_deprioritized=None  config_version=6
 ```
 
 <!-- AUTO:END -->

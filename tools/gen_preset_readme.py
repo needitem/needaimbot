@@ -20,21 +20,14 @@ END = "<!-- AUTO:END -->"
 # 캡처 크기에 종속돼 프리셋마다 갈리는 값 + 각 프리셋이 자기 값을 갖는 것
 ROWS = [
     ("pre_capture_shapes", lambda d: "[[%d,%d]]" % tuple(d["pre_capture_shapes"][0])),
-    ("aim_softness_x/y", lambda d: "%s / %s" % (d["aim_softness_x"], d["aim_softness_y"])),
-    ("thumb_softness_x/y", lambda d: "%s / %s" % (d["thumb_aim_softness_x"],
-                                                  d["thumb_aim_softness_y"])),
-    ("lead_vgate", lambda d: d["lead_vgate"]),
-    ("lead_err_gate", lambda d: d["lead_err_gate"]),
     ("conf_threshold", lambda d: d["conf_threshold"]),
     ("head_aim_point", lambda d: d["head_aim_point"]),
     ("body_aim_point", lambda d: d["body_aim_point"]),
 ]
-# 두 프리셋이 반드시 같아야 하는 것 중, 표에 같이 보여 주면 유용한 것
-SHARED = ["aim_kp_x", "aim_kp_y", "aim_kd_x", "aim_kd_y", "aim_max_step",
-          "thumb_aim_kp_x", "thumb_aim_kp_y", "thumb_aim_kd_x", "thumb_aim_kd_y",
-          "inflight_deadtime_frames", "deadtime_adaptive", "ff_gain", "ff_v_ema",
-          "predict_frames", "oneeuro_min_cutoff", "oneeuro_beta", "aim_h_ema",
-          "class_switch_reject", "head_deprioritized", "config_version"]
+SHARED = ["aim_alpha", "aim_beta", "aim_kp", "aim_geq", "aim_db",
+          "aim_lead", "aim_max_step", "aim_w_biq",
+          "aim_h_ema", "class_switch_reject", "head_deprioritized",
+          "config_version"]
 
 
 def build(presets_dir):

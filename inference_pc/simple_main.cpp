@@ -332,26 +332,6 @@ int main(int argc, char* argv[]) {
     // 4. State - all GPU now, minimal CPU state
     gpa::AimConfig rightGpuAimConfig = cfg.pd.rightGpuConfig();
     gpa::AimConfig thumbGpuAimConfig = cfg.pd.thumbGpuConfig();
-    // Normalize the nonlinear-P softness to a fixed input-resolution reference.
-    // p_softness is a MODEL-PIXEL knee, so a 640 engine (2x the pixel scale of
-    // the 320 the gains are tuned at) would otherwise respond ~2x sharper to the
-    // same detection and amplify felt noise. Scaling softness by inputW/ref keeps
-    // the aim feel identical across engine resolutions with the config unchanged.
-    // kp/kd are dimensionless (gain multipliers) and stay as configured.
-    {
-        constexpr float kSoftnessReferenceInput = 320.0f;
-        const float softScaleX = static_cast<float>(inference.inputWidth()) / kSoftnessReferenceInput;
-        const float softScaleY = static_cast<float>(inference.inputHeight()) / kSoftnessReferenceInput;
-        for (gpa::AimConfig* c : {&rightGpuAimConfig, &thumbGpuAimConfig}) {
-            c->p_softness_x *= softScaleX;
-            c->p_softness_y *= softScaleY;
-        }
-        if (softScaleX != 1.0f || softScaleY != 1.0f) {
-            std::cout << "[Aim] softness normalized to 320-ref for "
-                      << inference.inputWidth() << "x" << inference.inputHeight()
-                      << " engine: x*" << softScaleX << " y*" << softScaleY << std::endl;
-        }
-    }
     auto selectGpuAimConfig = [&](uint8_t buttonMask) -> const gpa::AimConfig& {
         return controller::maskThumbAiming(buttonMask) ? thumbGpuAimConfig : rightGpuAimConfig;
     };
@@ -622,8 +602,6 @@ int main(int argc, char* argv[]) {
     // from the first frame - a warming EMA still beats assuming aim_tuned_fps - but
     // the log waits, or it announces the warm-up transient as if it were a rate.
     long framePeriodSamples = 0;
-    double ageFramesEma = 0.0;
-
     Clock::time_point lastAimingActive{};
     auto shouldInfer = [&](bool aimingNow) -> bool {
         if (aimingNow) { lastAimingActive = Clock::now(); return true; }
@@ -796,47 +774,9 @@ int main(int argc, char* argv[]) {
             double r = std::clamp(framePeriodUsEma / tunedPeriodUs, kRateScaleMin, kRateScaleMax);
             r = std::round(r * 100.0) / 100.0;
             rescaleAimConfigForRate(frameAimConfig, r);
-            // Dead time is a duration, not a frame count. Only the capture-sampling
-            // part (~T/2) follows the rate; the rest (USB + the game's own render
-            // pipeline) does not. Deriving it here is what keeps a rate change from
-            // silently turning into an over- or under-compensation.
-            const double periodMs = framePeriodUsEma / 1000.0;
-            const double dtFrames = (static_cast<double>(cfg.inflightDeadtimeMs) + 0.5 * periodMs)
-                                    / periodMs;
-            // The in-flight ring is 4 frames deep, so a dead time longer than
-            // that cannot be represented and is silently truncated - which reads
-            // as under-compensation, i.e. exactly the overshoot the ring exists
-            // to remove. At 244fps a 10.2ms dead time is already ~3 frames, so
-            // this bound is close; say so once rather than let it hide.
-            if (dtFrames > static_cast<double>(gpa::AimState::kInflightMax)) {
-                static bool warnedDeadtimeClamp = false;
-                if (!warnedDeadtimeClamp) {
-                    warnedDeadtimeClamp = true;
-                    std::cerr << "\n*** dead time resolves to " << dtFrames
-                              << " frames at " << (1e6 / framePeriodUsEma)
-                              << " fps, above the " << gpa::AimState::kInflightMax
-                              << "-frame in-flight ring. It is being clamped, so the"
-                                 " compensation is short by the remainder. Lower"
-                                 " inflight_deadtime_ms or the capture rate. ***"
-                              << std::endl;
-                }
-            }
-            frameAimConfig.deadtime_frames = static_cast<float>(
-                std::clamp(dtFrames, 0.0, static_cast<double>(gpa::AimState::kInflightMax)));
-            // Say what it resolved to, but only when it actually moves - a silent
-            // rescale is exactly the kind of thing that hid the last two bugs.
-            //
-            // The threshold needs hysteresis and a floor on the interval. A plain
-            // 0.05 band spammed: a normal session swings 226-246fps, which is a
-            // range of r = 0.051, so it tripped on every crossing and then reset the
-            // reference so the way back tripped too. 0.10 is about a 17% rate change
-            // - a regime, not jitter - and the interval stops even that from
-            // chattering at a boundary.
             static double loggedR = 0.0;
             static Clock::time_point loggedAt{};
             const auto nowTp = Clock::now();
-            // Wait for the EMA to settle before the first line, or the warm-up
-            // transient gets announced as a rate (it read 279fps on a 231fps stream).
             const bool warm = framePeriodSamples >= kFramePeriodLogAfter;
             const bool firstTime = (loggedR == 0.0);
             const bool moved = std::abs(r - loggedR) >= 0.10;
@@ -848,41 +788,7 @@ int main(int argc, char* argv[]) {
                 std::cout << "[Rate] " << std::fixed << std::setprecision(0)
                           << (1e6 / framePeriodUsEma) << " fps (tuned for " << cfg.aimTunedFps
                           << ") -> gain x" << std::setprecision(2) << r
-                          << ", deadtime " << frameAimConfig.deadtime_frames << " frames"
                           << std::defaultfloat << std::endl;
-            }
-        }
-
-        if (cfg.deadtimeAdaptive && acquiredCaptureUnixMicros != 0) {
-            bool offsetValid = false;
-            const int64_t offset = udpCapture.GetClockOffsetMicros(&offsetValid);
-            // Without the offset this block does nothing at all, and it did exactly
-            // that for every non-measurement run because the sync ping was gated on
-            // perf_stats. Silence is how that survived - so break the silence.
-            if (!offsetValid) {
-                static int quietFrames = 0;
-                if (++quietFrames == 2000) {
-                    std::cerr << "*** deadtime_adaptive is ON but the game clock offset is still "
-                                 "unknown after 2000 frames - no sync pong from game_pc. Adaptive "
-                                 "dead-time is inert and the gains assume it is not. ***"
-                              << std::endl;
-                }
-            }
-            if (offsetValid && prevCaptureUnixMicros != 0) {
-                const int64_t ageUs =
-                    (nowUnixMicros() + offset) - static_cast<int64_t>(acquiredCaptureUnixMicros);
-                if (framePeriodUsEma > 0.0 && ageUs >= 0 && ageUs < 100000) {
-                    const double ageFrames = ageUs / framePeriodUsEma;
-                    ageFramesEma = (ageFramesEma <= 0.0)
-                        ? ageFrames
-                        : ageFramesEma + 0.02 * (ageFrames - ageFramesEma);
-                    // Clamp the correction: a bad offset sample must not be able to
-                    // swing the loop, and the in-flight ring only holds 4 frames.
-                    double adj = ageFrames - ageFramesEma;
-                    adj = std::clamp(adj, -kDeadtimeAdaptMax, kDeadtimeAdaptMax);
-                    frameAimConfig.deadtime_frames = static_cast<float>(std::clamp(
-                        static_cast<double>(frameAimConfig.deadtime_frames) + adj, 0.0, 4.0));
-                }
             }
         }
         // Outside both blocks: the period estimate above needs this every frame, not

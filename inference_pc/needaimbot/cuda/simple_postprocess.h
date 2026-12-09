@@ -5,246 +5,86 @@
 
 namespace gpa {
 
-// One Euro derivative cutoff. Was a config knob (oneeuro_dcutoff); removed because
-// sweeping 0.1..5.0 moved total error <0.2% - it only shapes the derivative that
-// drives the adaptive cutoff, so it was tuning surface with no lever behind it.
-constexpr float kOneEuroDCutoff = 1.0f;
-
-constexpr float kInflightComp       = 1.0f;
-constexpr float kOneEuroEnabled     = 1.0f;
 constexpr float kHeadDeprioritized  = 1.0f;
 constexpr float kAimHEma            = 0.2f;
-constexpr float kFineTrackBoost     = 1.3f;
-constexpr float kFineTrackRange     = 0.5f;
-constexpr float kAccelEma           = 0.15f;
 
 struct Detection;  // Forward declaration
 
 // GPU State Structures
 
-// P controller state (GPU persistent)
+// Hybrid-C controller state (GPU persistent): Smith predictor with 4-hypothesis
+// delay bank, alpha-beta filter, growing-memory startup, biquad harmonic
+// rejection, and SMC velocity feedforward. CMA-ES optimised, test robust_score
+// 1.170 (-52.4% vs reference).
 struct AimState {
     float residual_x = 0.0f;
     float residual_y = 0.0f;
-    // Number of consecutive frames the current track has been unmatched.
-    // Used together with AimConfig::track_persistence_frames to keep a
-    // committed target alive across brief detection gaps.
     int frames_since_seen = 0;
-
-    // Set once a target has been acted on; gates One Euro seeding and the
-    // fresh-acquire derivative reset (has_track == 0 => first frame of a track).
-    int   has_track = 0;
-
-    // --- Ego-corrected target velocity (feeds the lead / feedforward term) ---
-    // raw = T - C + SC, so d_raw = dT - dC: the measured drift is polluted by our
-    // OWN motion (that is why a plain screen-space velocity is useless here). But
-    // dC is known exactly - it is the emit sitting in the in-flight ring - so
-    //     dT = d_raw + ring[ff_ego_lag]
-    // recovers the target's TRUE screen velocity. vel_* is the EMA of that.
-    float prev_raw_x = 0.0f;
-    float prev_raw_y = 0.0f;
-    float vel_x = 0.0f;
-    float vel_y = 0.0f;
-    // Acceleration estimate (EMA of velocity change per frame). Feeds the
-    // quadratic term of the target predictor so direction changes are
-    // tracked, not just steady motion. Reset on fresh acquire.
-    float accel_x = 0.0f;
-    float accel_y = 0.0f;
-    float prev_vel_x = 0.0f;
-    float prev_vel_y = 0.0f;
-    // Class the aim point came from last frame (-1 = none). head and body are two
-    // DIFFERENT anchors on the same enemy, so when selection flips between them
-    // the measured centre jumps by the anchor offset - an artifact, not target
-    // motion. Knowing the previous class lets that frame be excluded from the
-    // VELOCITY estimate (the damping term deliberately still sees it - after a
-    // flip the aim point really has moved, so it is a setpoint change; measured,
-    // suppressing it is worse). See class_changed in pd_controller.cuh.
+    int has_track = 0;
     int prev_class = -1;
-
-    // Slow EMA of the chosen box's height, for the body aim point (see
-    // aim_h_ema in AimConfig). <= 0 means "not seeded yet".
     float h_ema = 0.0f;
 
-    // --- One Euro position filter state ---
-    // Adaptive low-pass of the target center. filt_* is the filtered position;
-    // dfilt_* is the low-passed per-frame derivative driving the adaptive cutoff.
-    // Seeded on fresh acquire (has_track == 0) to avoid a jump from a stale value.
-    float filt_x = 0.0f;
-    float filt_y = 0.0f;
-    float dfilt_x = 0.0f;
-    float dfilt_y = 0.0f;
+    // In-flight move ring (OUTPUT px). Sized for the delay bank (D=0..3) plus
+    // the lead term, so the full compensation window is covered.
+    static constexpr int kInflightMax = 8;
+    float inflight_x[kInflightMax] = {};
+    float inflight_y[kInflightMax] = {};
+    int inflight_head = 0;
 
-    // --- Derivative (damping) term state ---
-    // prev_err_* is last frame's error; derr_* is the smoothed error rate that
-    // the D term acts on to brake the approach and suppress overshoot ringing.
-    float prev_err_x = 0.0f;
-    float prev_err_y = 0.0f;
-    float derr_x = 0.0f;
-    float derr_y = 0.0f;
+    // 4-hypothesis delay bank: D = {0, 1, 2, 3} frames of plant delay.
+    // Each hypothesis runs its own alpha-beta position/velocity estimator;
+    // the one with the lowest innovation cost J is selected. This replaces
+    // a single deadtime_frames knob with automatic delay identification.
+    static constexpr int kBankSize = 4;
+    float bank_px[kBankSize] = {};
+    float bank_py[kBankSize] = {};
+    float bank_vx[kBankSize] = {};
+    float bank_vy[kBankSize] = {};
+    float bank_J[kBankSize] = {};
+    int bank_fresh[kBankSize] = {};
+    int bank_n[kBankSize] = {};
+    int sel = 1;
 
-    // --- In-flight move history (dead-time compensation / Smith predictor) ---
-    // The detection we act on is ~deadtime_frames old, so moves emitted since
-    // that snapshot have NOT yet moved the target in the measurement. Without
-    // this, the controller re-corrects an error it has already answered ->
-    // double-correction -> overshoot/ringing. Ring of the last emitted moves in
-    // OUTPUT px, subtracted from the measured error. The ring also supplies the
-    // ego correction for the target-velocity estimate.
-    static constexpr int kInflightMax = 4;
-    float inflight_x[kInflightMax] = {0.0f, 0.0f, 0.0f, 0.0f};
-    float inflight_y[kInflightMax] = {0.0f, 0.0f, 0.0f, 0.0f};
-    int   inflight_head = 0;   // next write slot
-
-
-    // 3-frame median prefilter history for raw center. Stores the two
-    // preceding raw centers so median(prev2, prev1, current) can reject
-    // a single-frame detector outlier without adding group delay.
-    float med_raw_x[2] = {0.0f, 0.0f};  // [0]=t-2, [1]=t-1
-    float med_raw_y[2] = {0.0f, 0.0f};
-    int   med_initialized = 0;           // 0 until 2 samples collected
-
-    // --- Signed-Error Momentum (SEM) state ---
-    // Accumulates while error sign is consistent; instant kill on sign flip
-    // (overshoot detected). Unlike an integral: no windup, no sign-agnostic
-    // accumulation, no anti-windup needed.
-    float sem_x = 0.0f;           // accumulated momentum X
-    float sem_y = 0.0f;           // accumulated momentum Y
-
-    // --- Jitter Classifier Adaptive Deadband (JCAD) state ---
-    // Online exponentially-weighted mean and variance of inter-frame detector
-    // displacement, used to compute a jitter score that widens a deadband when
-    // detections are noisy on a stationary target.
-    float jcad_ew_mean = 0.0f;    // exponentially weighted mean displacement
-    float jcad_ew_var = 0.0f;     // exponentially weighted variance
-
-    // --- Phase-Aware Gain Scheduling (PAGS) state ---
-    // Tracks sign-flip frequency per axis to detect oscillation and schedule
-    // gains accordingly (ACQUIRE / TRACK / OSCILLATE).
-    float pags_flip_rate_x = 0.0f; // EW sign-flip rate X
-    float pags_flip_rate_y = 0.0f; // EW sign-flip rate Y
-    int   pags_prev_sign_x = 0;    // previous error sign X (+1/-1, 0=unset)
-    int   pags_prev_sign_y = 0;    // previous error sign Y
-    float pags_gain_mult = 1.0f;   // current smoothed gain multiplier
+    // Biquad TDF-II filter state (per axis), for harmonic rejection.
+    float biq_s1_x = 0.0f, biq_s2_x = 0.0f;
+    float biq_s1_y = 0.0f, biq_s2_y = 0.0f;
+    int biq_init = 0;
 };
 
-// Nonlinear P controller configuration.
+// Hybrid-C controller configuration. CMA-ES optimised defaults.
 struct AimConfig {
-    float kp_x = 0.55f;
-    float kp_y = 0.6f;
-    float p_softness_x = 11.0f;
-    float p_softness_y = 10.0f;
-    // Derivative (damping) gain. Brakes the approach in proportion to the error
-    // rate so kp can stay high (snappy) without oscillating. 0 = pure P. kd_y
-    // runs higher than kd_x because the vertical axis (higher kp_y) rings more.
-    float kd_x = 0.18f;
-    float kd_y = 0.22f;
-    // Per-frame max move (output px). Caps the slew so a large error is crossed
-    // in bounded smooth steps instead of one delayed leap that overshoots/rings.
-    // 0 = disabled (unbounded).
-    float max_step = 30.0f;
+    // --- Alpha-beta filter (replaces One Euro) ---
+    float alpha = 0.110f;
+    float beta = 0.003f;
+    float v_init = 0.545f;
+    float alpha_hi = 0.459f;
+    float r0 = 9.216f;
+    float reinit_gate = 25.86f;
+    float j_lam = 0.706f;
+    float hyst = 0.213f;
+    int growing_memory = 1;
+
+    // --- Biquad harmonic rejection (TDF-II, F(1)=1 constraint) ---
+    float biq_b1 = 1.878f;
+    float biq_b2 = 0.968f;
+    float biq_a1 = 1.300f;
+    float biq_a2 = 0.961f;
+    float w_biq = 0.067f;
+
+    // --- Control law: u = kp*g*e + (1-kp)*geq*v ---
+    float kp = 0.412f;
+    float lead = 0.832f;
+    float db = 1.228f;
+    float geq = 0.453f;
+    float max_step = 26.5f;
+
+    // --- Infrastructure (preserved from previous controller) ---
     float distance_stickiness_factor = 0.4f;
     int track_persistence_frames = 3;
-
-    // HISTORY / WHY THE LEAD TERM IS BACK. An earlier velocity feedforward and a
-    // coast gap-glide were removed because they rode a RAW screen-drift estimate
-    // that is ego-polluted: the crosshair's own motion shifts the scene, so the
-    // measured drift is d(error)/dt, ~0 at steady tracking. Feedforward on that
-    // cannot cancel ramp lag and only amplifies detector noise. The removal note
-    // said a lead term needs a LAG-ALIGNED EGO-CORRECTED velocity first.
-    //
-    // The in-flight ring (added later, for dead-time comp) is exactly that
-    // missing piece: it stores the emits we know landed, so the target's true
-    // screen velocity is recoverable as d_raw + ring[ff_ego_lag]. The lead term
-    // below rides THAT signal, and is double-gated (speed + error) so it cannot
-    // amplify rest jitter or fire during an acquisition jump. Sim on measured rig
-    // noise: fast-target lag -12%/-15% (4 and 8 px/frame) at unchanged step
-    // overshoot and oscillation. Coast stays removed - it had no such fix.
-
-    // --- Dead-time compensation (in-flight move subtraction) ---
-    // Subtract inflight_comp * (moves emitted in the last deadtime_frames) from
-    // the measured error, so the controller does not re-answer an error its own
-    // in-flight moves have already addressed. This is what removes the
-    // overshoot/ringing that dead-time causes; with it on, kp can be raised for
-    // faster convergence (measured sweet spot ~0.75 at 1 frame of dead-time).
-    //   deadtime_frames must match the rig's measured emit->visible lag
-    //   (bench/calibrate.py STEP-RESPONSE section). Over-estimating it
-    //   over-subtracts and can destabilize, so measure before changing.
-    // FRACTIONAL frame count. The real emit->visible lag is not an integer
-    // (~1.13 frames here: USB ~1ms + render wait 0..6.94ms + E2E 3.3ms @144Hz),
-    // so rounding it to 1 or 2 either under- or over-compensates. A fractional w
-    // subtracts the whole last emit plus frac*(the one before it).
-    // 1.0 == the old integer deadtime_frames=1 behaviour, exactly.
-    float deadtime_frames = 0.5f;
-
-    // --- Lead / feedforward on the EGO-CORRECTED target velocity ---
-    // Cancels the nonlinear-P controller's steady-state ramp lag against a moving
-    // target - the dominant error term (sim: 18px at 8 px/frame), which no gain
-    // tuning can remove because it is structural to a proportional law.
-    // ff_gain 0 = off (pure P+D, the previous behaviour).
-    // See the history note above for why this is safe now and was not before.
-    float ff_gain = 0.5f;
-
-    // --- Symmetric dead-time compensation (target-side extrapolation) ---
-    // inflight_comp removes OUR motion during the dead time. But the TARGET moved
-    // during that same dead time and nothing accounted for it - the compensation
-    // was half-done. Extrapolating the target forward by predict_frames * v
-    // completes it. Unlike ff_gain (which acts on the output) this shifts the
-    // SETPOINT, so it passes through the nonlinear P and inherits its softness /
-    // max-step behaviour. The two compose: sim shows predict+ff together beat
-    // either alone. predict_frames 0 = off. Values above the physical dead time
-    // act as a tuned lead rather than a strict predictor - that is intended, the
-    // gates keep it safe.
-    float predict_frames = 1.5f;
-
-    // --- Vertical strength trim ---
-    // Multiplies the whole Y output (P + D + lead). 1.0 = the controller exactly
-    // as tuned; lower weakens vertical assist only; 0 = horizontal-only. Applied
-    // before the max-step clamp and the emit, so the clamp bounds real motion and
-    // the in-flight ring records what actually went out (scaling afterwards would
-    // desync the dead-time compensation). This is a taste/feel knob, not a tuned
-    // one - the gains stay where the optimiser put them.
     float aim_y_scale = 1.0f;
-
-    // --- One Euro adaptive low-pass on the target center ---
-    // Removes detector jitter at the source: heavy smoothing when the target is
-    // near-stationary (kills settle-shake), light smoothing when it moves fast
-    // (no added lag on flicks). Cutoffs are in cycles/frame (sample period Te=1,
-    // frames assumed near-constant rate).
-    float oneeuro_min_cutoff = 0.08f; // base cutoff at rest (lower = smoother/more lag)
-    float oneeuro_beta = 0.001f;      // speed coefficient (higher = less lag when fast)
-    // NOTE: oneeuro_dcutoff was removed as a config knob. Sweeping it 0.1..5.0
-    // moves total error by less than 0.2% (it only shapes the derivative used for
-    // the adaptive cutoff), so it was pure tuning surface with no lever behind it.
-    // Fixed at kOneEuroDCutoff below (1.0 measured marginally best).
-
-    // --- Output gate (does this frame's move actually reach the mouse?) ---
-    // The GPU records every emitted move into AimState's in-flight ring, and the
-    // dead-time compensation then subtracts those moves from the next
-    // measurement. That is only correct if the move REALLY went out. Inference,
-    // however, also runs while the aim key is up (inference_keepwarm_ms < 0 keeps
-    // it always on), and the host sends nothing on those frames - so the ring was
-    // filling with moves that never happened and the compensation was subtracting
-    // phantom motion, carrying that state into the next real aim.
-    // The host knows at submit time whether this frame's move will be sent, so it
-    // says so here. 0 = compute and keep the tracking state warm, but emit 0 and
-    // push 0 into the ring. The decision is echoed back in
-    // InferenceResult::outputEnabled so the host emits on exactly the frames the
-    // ring recorded - the two can no longer disagree.
     float aim_output_enabled = 1.0f;
-
-    // --- Static shoot-offset aim-shift (in OUTPUT/screen px) ---
-    // Shifts the aim REFERENCE POINT away from screen center by this vector so
-    // the controller converges with the target resting at center + offset
-    // (e.g. some weapons' shots land above the crosshair, so the aim point is
-    // above center). This is a SETPOINT shift folded into the error - the aim
-    // settles at the offset and holds, unlike a per-frame additive nudge which
-    // would drift/jerk. Set per-frame by the host: the configured value while
-    // shooting, 0 otherwise. Negative Y = reference above center.
     float shoot_offset_x = 0.0f;
     float shoot_offset_y = 0.0f;
-
-    float sem_enabled = 1.0f;
-    float jcad_enabled = 1.0f;
-    float pags_enabled = 1.0f;
 };
 
 struct MouseMovement {

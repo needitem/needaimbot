@@ -53,19 +53,14 @@ inline constexpr double kRateScaleMax = 2.00;   // ~72fps
 //   / r   frame counts, velocity multipliers : predict_frames, ff_gain
 //   fixed px, and things already carrying T  : softness, kd, lead_err_gate, beta
 //
-// kd looks like it should scale and must not: it multiplies derr, which is px per
-// FRAME and so already carries a factor of T, and the wanted per-frame output
-// carries the same one. They cancel. oneeuro_min_cutoff does scale, because
-// oneEuroAlpha() assumes Te = 1 frame, making its cutoff cycles-per-frame.
-// beta stays fixed for the same reason kd does - it multiplies a px/frame speed.
+// Rate-adaptive scaling for Hybrid-C: kp and max_step scale with the frame-rate
+// ratio r (measured / tuned). Alpha-beta filter gains (alpha, beta) are
+// dimensionless per-frame and already adapt via growing-memory startup, so they
+// stay fixed. geq (velocity feedforward) is in px/frame units and also stays.
 inline void rescaleAimConfigForRate(gpa::AimConfig& c, double r) {
     const float fr = static_cast<float>(r);
-    c.kp_x *= fr;
-    c.kp_y *= fr;
+    c.kp *= fr;
     c.max_step *= fr;
-    c.oneeuro_min_cutoff *= fr;
-    c.predict_frames /= fr;
-    c.ff_gain /= fr;
 }
 
 // Configuration
