@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""인게임 마우스 감도를 재서 설정에 저장한다.
+"""인게임 마우스 감도를 재서 게임 프로필에 저장한다.
+
+맨 앞에 프로필 이름을 적을 수 있다 (예: ./measure_sens.sh apex show). 생략하면 현재 프로필.
 
   ./measure_sens.sh                   재기. 게임 PC 에서 스트리머를 켜 두고 실행한 뒤,
                                       안내에 따라 엄지버튼과 우클릭을 각각 약 10초 누르고 있는다.
@@ -13,13 +15,14 @@
   aim_px_per_count      조준 감도 (우클릭)
   aim_hip_px_per_count  일반 감도 (엄지버튼만). 0 이면 조준 값을 같이 쓴다
 """
-import json, math, os, signal, statistics as st, subprocess, sys, tempfile
+import math, os, signal, statistics as st, subprocess, sys, tempfile
 
 import numpy as np
 
+import profile_store as profile
+
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 BIN = os.path.join(ROOT, "inference_pc/build/bin/Release/simple_inference")
-CFG = os.environ.get("SENS_CONFIG", os.path.join(os.path.dirname(BIN), "simple_config.json"))
 KEYS = {"ads": ("aim_px_per_count", "조준(우클릭)"), "hip": ("aim_hip_px_per_count", "일반(엄지버튼)")}
 LO, HI, MIN_PAIRS = 0.05, 20.0, 10
 MAX_PAIR_GAP = 2  # 짝지을 두 스텝 사이의 최대 간격 (스텝 수)
@@ -27,19 +30,6 @@ MAX_PAIR_GAP = 2  # 짝지을 두 스텝 사이의 최대 간격 (스텝 수)
 FRAME_DTYPE = np.dtype([("injX", "<i8"), ("adsAge", "<u2"), ("ads", "u1"), ("lag", "u1"),
                         ("pad", "V4"), ("gray", "u1", (160, 160))])
 FRAMES_PER_STEP, MAX_SHIFT, TILE, MIN_TEXTURE, MIN_TILES = 10, 24, 32, 1.5, 4
-
-
-def load(path):
-    with open(path) as f:
-        return json.load(f)
-
-
-def store(path, d):
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(d, f, indent=4, ensure_ascii=False)
-        f.write("\n")
-    os.replace(tmp, path)
 
 
 def shift_px(a, b):
@@ -143,8 +133,8 @@ def fit(path):
 
 
 def current(d, k):
-    v = d.get(KEYS[k][0], 0.0 if k == "hip" else 1.0)
-    return v if v > 0 else d.get(KEYS["ads"][0], 1.0)
+    other = "ads" if k == "hip" else "hip"
+    return d.get(KEYS[k][0]) or d.get(KEYS[other][0]) or 1.0
 
 
 def write_gain(d, k, g):
@@ -166,14 +156,14 @@ def app_running():
     return False
 
 
-def measure():
+def measure(cfg):
     if not os.path.exists(BIN):
         sys.exit("앱이 빌드되어 있지 않습니다. inference_pc/build.sh 를 먼저 실행하세요.")
     if app_running():
         sys.exit("본 프로그램이 켜져 있습니다. 화면과 마우스를 같이 쓸 수 없으니 끄고 다시 실행하세요.")
     with tempfile.TemporaryDirectory(prefix="sens-") as tmp:
         out = os.path.join(tmp, "steps.bin")
-        p = subprocess.Popen([BIN, CFG, "--measure-sens", out])
+        p = subprocess.Popen([BIN, cfg, "--measure-sens", out])
         # Ctrl+C 는 측정 프로그램이 받아 그때까지의 기록을 저장한다
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         code = p.wait()
@@ -185,15 +175,22 @@ def measure():
 
 
 def main(a):
+    cfg = profile.load(profile.CFG)
+    name = a.pop(0) if a and a[0] in profile.profiles(cfg) else None
     if (a[:1], len(a)) not in (([], 0), (["show"], 1), (["scale"], 3), (["scale"], 4)):
         sys.exit(__doc__)
     if len(a) == 4 and a[3] not in KEYS:
         sys.exit("마지막 인자는 ads 또는 hip 이어야 합니다.")
+    name = profile.pick(cfg, name)
+    print("프로필: %s" % name)
     if not a:
-        new = {k: v[0] for k, v in measure().items()}
-        d = load(CFG)
+        new = {k: v[0] for k, v in measure(profile.CFG).items()}
+        cfg = profile.load(profile.CFG)  # 재는 동안 파일이 바뀌었을 수 있다
+        d = profile.profiles(cfg)[profile.pick(cfg, name)]
     else:
-        d = load(CFG)
+        d = profile.profiles(cfg)[name]
+        if not (d.get(KEYS["ads"][0]) or d.get(KEYS["hip"][0])):
+            sys.exit("아직 감도를 재지 않은 프로필입니다. ./measure_sens.sh %s 로 재세요." % name)
         if a[0] == "show":
             print("조준(우클릭) %.4g / 일반(엄지버튼) %.4g" % (current(d, "ads"), current(d, "hip")))
             return
@@ -205,11 +202,12 @@ def main(a):
             sys.exit("감도는 0보다 커야 합니다.")
         new = {k: current(d, k) * now / old for k in ([a[3]] if len(a) == 4 else KEYS)}
     # 일반 값이 0(조준 값을 따라감)일 때 조준만 바뀌면 일반까지 바뀌므로 지금 값을 적어 둔다
-    new.setdefault("hip", current(d, "hip"))
+    if d.get(KEYS["ads"][0]):
+        new.setdefault("hip", current(d, "hip"))
     for k, g in new.items():
         write_gain(d, k, g)
-    store(CFG, d)
-    print("저장했습니다: %s" % CFG)
+    profile.store(profile.CFG, cfg)
+    print("저장했습니다: %s 프로필 (%s)" % (name, profile.CFG))
 
 
 if __name__ == "__main__":

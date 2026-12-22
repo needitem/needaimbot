@@ -109,7 +109,19 @@ PYEOF
   320|160)
     SRC="$PRESETS/simple_config.$P.json"
     [ -f "$SRC" ] || { echo "프리셋 없음: $SRC"; exit 1; }
-    cp "$SRC" "$TGT/simple_config.json"
+    # 게임 프로필은 프리셋과 별개이므로 남긴다.
+    python3 - "$SRC" "$TGT/simple_config.json" <<'PY'
+import json,os,sys
+src,dst=sys.argv[1:]
+new=json.load(open(src))
+if os.path.exists(dst):
+    old=json.load(open(dst))   # 깨진 파일이면 여기서 멈춘다: 덮어쓰면 프로필을 잃는다
+    for k in ("active_profile","profiles"):
+        if k in old: new[k]=old[k]
+with open(dst+".tmp","w") as f:
+    json.dump(new,f,indent=4,ensure_ascii=False); f.write("\n")
+os.replace(dst+".tmp",dst)
+PY
     echo "  $NAME -> ${P} 프리셋 적용"
     python3 - "$TGT/simple_config.json" <<'PY'
 import json,sys

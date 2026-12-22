@@ -242,6 +242,12 @@ int main(int argc, char* argv[]) {
 
     if (cfg.load(configPathStr)) {
         std::cout << "[Config] Loaded from " << configPathStr << std::endl;
+    } else if (std::filesystem::exists(configPath)) {
+        // Do not fall through to defaults: that would overwrite the file, and the
+        // tuning and game profiles in it, because of one typo.
+        std::cerr << "[Config] Cannot use " << configPathStr
+                  << " - fix it and start again (file left unchanged)" << std::endl;
+        return 1;
     } else {
         std::cout << "[Config] Using defaults; will save to " << configPathStr << std::endl;
         configDirty = true;
@@ -271,7 +277,9 @@ int main(int argc, char* argv[]) {
     if (cfg.enginePath != requestedEnginePath) {
         std::cout << "[Config] Engine resolved: " << requestedEnginePath
                   << " -> " << cfg.enginePath << std::endl;
-        configDirty = true;
+        // With a profile active the values in memory are common + profile; saving
+        // them would write one game's settings into the common ones.
+        if (cfg.activeProfile.empty()) configDirty = true;
     }
 
     if (configDirty) {

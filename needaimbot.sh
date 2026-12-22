@@ -1,11 +1,18 @@
 #!/bin/bash
 # ── 실행 / 종료 ──────────────────────────────────────────────────
-#   실행        : ./needaimbot.sh            # 이 터미널에서 포그라운드 실행
+#   실행        : ./needaimbot.sh            # 마지막에 쓴 프로필로 포그라운드 실행
+#   게임 지정   : ./needaimbot.sh apex       # 프로필 목록은 ./profile.sh
 #   종료        : Ctrl-C                      # 클럭 자동 복원됨
 #   백그라운드  : nohup ./needaimbot.sh >/tmp/needaimbot.log 2>&1 &
 #                 종료 시  →  pkill -INT -f build/bin/Release/simple_inference
 # ────────────────────────────────────────────────────────────────
 cd "$(dirname "$(readlink -f "$0")")/inference_pc"  # 스크립트 위치 기준 — 폴더 이동에 안전
+
+# 게임 이름을 주면 설정의 현재 프로필로 고른다. 프로필은 프로그램이 simple_config.json 에서 직접 읽는다.
+if [ $# -ge 1 ] && [[ "$1" != -* && "$1" != *.json ]]; then
+    python3 ../tools/profile_store.py use "$1" || exit 1
+    shift
+fi
 
 # 세션 동안만 GPU/CPU 클럭을 최대로 고정 (지터 제거 + 추론 1.35ms 실현).
 # 종료(정상/Ctrl-C) 시 원래 DVFS 상태로 되돌린다.

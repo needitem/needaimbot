@@ -1,6 +1,7 @@
 #!/bin/bash
 # ── 인게임 마우스 감도 측정 ──────────────────────────────────────
-#   실행  : ./measure_sens.sh                  # 엄지버튼(일반) / 우클릭(조준) 각각 약 10초
+#   실행  : ./measure_sens.sh                  # 현재 프로필. 엄지버튼(일반) / 우클릭(조준) 각각 약 10초
+#   게임  : ./measure_sens.sh apex             # 다른 프로필은 이름을 앞에 (show, scale 도 같음)
 #   확인  : ./measure_sens.sh show
 #   계산  : ./measure_sens.sh scale 2.0 1.5    # 감도를 2.0 -> 1.5 로 바꿨을 때
 #

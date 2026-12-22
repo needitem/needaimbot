@@ -37,6 +37,7 @@ UDP 전송만 담당하는 **듀얼 PC 아키텍처**.
 ├── needaimbot.sh         # Inference PC 실행 스크립트 (Jetson 클럭 고정 포함)
 ├── needaimbot_stable.sh  # 안정 버전 실행 스크립트
 ├── measure_sens.sh       # 인게임 마우스 감도 측정 스크립트
+├── profile.sh            # 게임별 프로필 관리
 └── CMakeLists.txt        # 루트 CMake (inference_pc 래퍼)
 ```
 
@@ -79,13 +80,43 @@ cargo build --release
 Inference PC에서:
 
 ```bash
-./needaimbot.sh
+./needaimbot.sh apex   # 게임 프로필을 골라 실행
+./needaimbot.sh        # 마지막에 쓴 프로필로 실행
 ```
 
 이 스크립트는 Jetson GPU/CPU 클럭을 최대로 고정한 뒤 추론 바이너리를 실행하고,
 종료 시(Ctrl-C) 클럭을 자동 복원합니다.
 
 Game PC에서는 빌드된 `game_pc_streamer.exe`를 관리자 권한으로 실행합니다.
+
+## 게임별 프로필
+
+메인 설정 파일 `inference_pc/build/bin/Release/simple_config.json` 하나에 모두 들어 있습니다.
+모델, 감도, 조준 위치처럼 게임마다 다른 값만 `profiles`에 적고, 프로그램이 시작할 때 `active_profile`로 고른 프로필을 공통 값 위에 덮어씁니다.
+
+```json
+{
+    "conf_threshold": 0.25,
+    "active_profile": "apex",
+    "profiles": {
+        "apex": { "engine_path": "engines/....engine", "aim_px_per_count": 0.58 },
+        "deltaforce": { "engine_path": "engines/....engine" }
+    }
+}
+```
+
+파일을 직접 고쳐도 되고, 아래 명령을 써도 됩니다. 바꾼 값은 프로그램을 다시 켤 때 적용됩니다.
+
+```bash
+./profile.sh                                # 목록. * 가 현재 프로필
+./profile.sh use deltaforce                 # 현재 프로필 바꾸기
+./profile.sh new valorant apex              # apex를 복사해 새로 만들기 (감도는 복사하지 않음)
+./profile.sh set engine_path engines/모델.engine valorant
+./profile.sh set conf_threshold 0.3 valorant
+./profile.sh unset conf_threshold valorant  # 프로필에서 빼고 공통 값 쓰기
+```
+
+감도를 재지 않은 프로필은 보정 없이(1.0) 실행되고 경고가 나옵니다. 새 프로필은 먼저 감도를 재세요.
 
 ## 마우스 감도 측정
 
@@ -98,11 +129,11 @@ Game PC에서는 빌드된 `game_pc_streamer.exe`를 관리자 권한으로 실�
 3. Inference PC에서 실행합니다.
 
    ```bash
-   ./measure_sens.sh
+   ./measure_sens.sh apex   # 프로필 이름을 생략하면 현재 프로필
    ```
 
 4. **엄지버튼(사이드 2번)** 을 약 10초 누르고 있으면 일반 감도를, **우클릭**을 약 10초 누르고 있으면 조준 감도를 잽니다. 순서는 상관없습니다.
-5. 둘 다 끝나면 자동으로 저장하고 종료합니다. `needaimbot.sh`를 켜면 새 값이 적용됩니다.
+5. 둘 다 끝나면 그 프로필에 자동으로 저장하고 종료합니다. `needaimbot.sh`를 켜면 새 값이 적용됩니다.
 
 측정 중에는 화면이 좌우로 조금씩 흔들립니다. 하나만 재려면 그 버튼만 누른 뒤 Ctrl-C를 누르세요. 잰 값만 저장됩니다.
 
@@ -118,7 +149,7 @@ Game PC에서는 빌드된 `game_pc_streamer.exe`를 관리자 권한으로 실�
 ```
 
 - 조준 감도는 잴 때 쓴 조준경 배율에만 맞습니다. 가장 자주 쓰는 조준경으로 재세요.
-- `preset.sh`로 프리셋을 적용하면 감도가 기본값으로 돌아갑니다. 적용한 뒤 다시 재세요.
+- 감도는 메인 설정 파일의 프로필에 저장되므로 `preset.sh`로 프리셋을 적용해도 지워지지 않습니다.
 - `결과가 불안정함`이 나오면 무늬가 더 뚜렷한 곳을 보고, 재는 동안 마우스와 캐릭터를 움직이지 마세요.
 
 ## 설정
@@ -133,6 +164,7 @@ Game PC에서는 빌드된 `game_pc_streamer.exe`를 관리자 권한으로 실�
 | 파일 | 용도 |
 |---|---|
 | `sens.py` | 감도 측정 본체. `measure_sens.sh`가 실행한다 |
+| `profile_store.py` | 프로필 관리 본체. `profile.sh`가 실행한다 |
 | `preset.sh` | 프리셋 적용 및 프리셋 README 자동 생성 |
 | `gen_preset_readme.py` | 프리셋 문서 생성 |
 | `net_tune.sh` | 네트워크 튜닝 (sysctl 등) |

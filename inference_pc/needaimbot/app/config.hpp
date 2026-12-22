@@ -11,6 +11,7 @@
 #include <iomanip>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -177,6 +178,12 @@ struct Config {
     // the cost of pinning the receive core at 100% while running.
     bool udpBusySpin = false;
 
+    // Per-game profiles: "profiles": {"apex": {<overrides>}, ...} plus
+    // "active_profile": "apex". The active one is laid over the common keys at
+    // load. Kept verbatim so save() does not drop them.
+    std::string activeProfile;
+    nlohmann::json profiles;
+
     bool load(const std::string& path) {
         std::ifstream f(path);
         if (!f) return false;
@@ -184,6 +191,7 @@ struct Config {
         try {
             nlohmann::json j;
             f >> j;
+            applyActiveProfile(j);
 
             if (j.contains("engine_path")) enginePath = j["engine_path"];
             if (j.contains("makcu_port")) makcuPort = j["makcu_port"];
@@ -288,6 +296,43 @@ struct Config {
         }
     }
 
+    // Throws when the selected profile is missing: running a game with another
+    // game's model and sensitivity is worse than not starting.
+    void applyActiveProfile(nlohmann::json& j) {
+        activeProfile.clear();
+        profiles = j.value("profiles", nlohmann::json::object());
+        const std::string name = j.value("active_profile", std::string());
+        if (name.empty()) return;
+        if (!profiles.is_object() || !profiles.contains(name) || !profiles[name].is_object()) {
+            throw std::runtime_error("active_profile \"" + name + "\" is not in \"profiles\"");
+        }
+        const nlohmann::json& over = profiles[name];
+        for (const auto& item : over.items()) {
+            if (!j.contains(item.key()) && item.key() != "aim_px_per_count" &&
+                item.key() != "aim_hip_px_per_count") {
+                std::cerr << "[Config] Profile " << name << ": unknown key \""
+                          << item.key() << "\"" << std::endl;
+            }
+        }
+        const float ads = over.value("aim_px_per_count", 0.0f);
+        const float hip = over.value("aim_hip_px_per_count", 0.0f);
+        j.update(over);
+        if (ads <= 0.0f && hip > 0.0f) {
+            j["aim_px_per_count"] = hip;
+            std::cout << "[Config] Profile " << name
+                      << ": aiming sensitivity not measured, using the normal one" << std::endl;
+        } else if (ads <= 0.0f) {
+            // Never inherit another game's sensitivity: run uncorrected instead.
+            j["aim_px_per_count"] = 1.0f;
+            j["aim_hip_px_per_count"] = 0.0f;
+            j["aim_lead"] = 0.0f;
+            std::cout << "[Config] *** Profile " << name
+                      << ": sensitivity not measured - run ./measure_sens.sh " << name
+                      << " ***" << std::endl;
+        }
+        activeProfile = name;
+    }
+
     bool save(const std::string& path) const {
         try {
             nlohmann::json j;
@@ -372,6 +417,11 @@ struct Config {
             j["calibration_step_px"] = calibrationStepPx;
             j["calibration_step_period_ms"] = calibrationStepPeriodMs;
 
+            if (profiles.is_object() && !profiles.empty()) {
+                j["active_profile"] = activeProfile;
+                j["profiles"] = profiles;
+            }
+
             const auto configPath = std::filesystem::path(path);
             const auto parent = configPath.parent_path();
             if (!parent.empty()) {
@@ -390,6 +440,7 @@ struct Config {
     }
 
     void print() const {
+        std::cout << "[Config] Profile: " << (activeProfile.empty() ? "(none)" : activeProfile) << std::endl;
         std::cout << "[Config] Engine: " << enginePath << std::endl;
         std::cout << "[Config] Makcu: " << makcuPort << std::endl;
         std::cout << "[Config] UDP port: " << udpPort << std::endl;
