@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Balanced parameter optimization: no trajectory may regress vs baseline."""
 
+import os
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import sys
 import json
 import random
 import time
 
-sys.path.insert(0, '/home/taeho/portfolio/inferencetool/bench/closedloop')
+sys.path.insert(0, os.path.join(_REPO_ROOT, 'bench/closedloop'))
 import sim
 
 SEEDS = [42, 137, 256]
@@ -169,7 +171,7 @@ def main():
             "total_candidates": N_SAMPLES,
             "valid_candidates": 0,
         }
-        with open('/home/taeho/portfolio/inferencetool/bench/closedloop/opt_balanced.json', 'w') as f:
+        with open(os.path.join(_REPO_ROOT, 'bench/closedloop/opt_balanced.json'), 'w') as f:
             json.dump(result, f, indent=2)
         return
 
@@ -223,11 +225,11 @@ def main():
         ],
     }
 
-    with open('/home/taeho/portfolio/inferencetool/bench/closedloop/opt_balanced.json', 'w') as f:
+    with open(os.path.join(_REPO_ROOT, 'bench/closedloop/opt_balanced.json'), 'w') as f:
         json.dump(result, f, indent=2)
     print("\nSaved to opt_balanced.json")
 
-    with open('/home/taeho/portfolio/inferencetool/bench/closedloop/optimal_params.json', 'w') as f:
+    with open(os.path.join(_REPO_ROOT, 'bench/closedloop/optimal_params.json'), 'w') as f:
         json.dump(result, f, indent=2)
     print("Updated optimal_params.json")
 

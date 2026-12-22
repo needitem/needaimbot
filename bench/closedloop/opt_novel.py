@@ -3,6 +3,8 @@
    Phase 2: Optimize adaptive kp thresholds using the best combo from Phase 1.
 """
 
+import os
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import sys
 import math
 import json
@@ -10,7 +12,7 @@ import random
 import itertools
 import time
 
-sys.path.insert(0, '/home/taeho/portfolio/inferencetool/bench/closedloop')
+sys.path.insert(0, os.path.join(_REPO_ROOT, 'bench/closedloop'))
 from sim import *
 import sim as sim_module
 
@@ -207,7 +209,7 @@ output = {
     },
 }
 
-out_path = "/home/taeho/portfolio/inferencetool/bench/closedloop/opt_novel.json"
+out_path = os.path.join(_REPO_ROOT, "bench/closedloop/opt_novel.json")
 with open(out_path, "w") as f:
     json.dump(output, f, indent=2)
 

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Random-search optimizer for lead/prediction parameters in the closed-loop sim."""
 
+import os
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import sys, math, json, random
-sys.path.insert(0, '/home/taeho/portfolio/inferencetool/bench/closedloop')
+sys.path.insert(0, os.path.join(_REPO_ROOT, 'bench/closedloop'))
 from sim import *
 
 
@@ -128,7 +130,7 @@ def main():
         }
     }
 
-    out_path = "/home/taeho/portfolio/inferencetool/bench/closedloop/opt_lead.json"
+    out_path = os.path.join(_REPO_ROOT, "bench/closedloop/opt_lead.json")
     with open(out_path, "w") as f:
         json.dump(output, f, indent=2)
     print(f"\nSaved to {out_path}")

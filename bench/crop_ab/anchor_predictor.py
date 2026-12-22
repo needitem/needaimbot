@@ -13,6 +13,8 @@ head 박스가 같이 잡힌 프레임에서 '진짜 머리 조준점'을 정답
   C  top + k        고정 픽셀 오프셋
   D  top + k*min(w*a, h)  폭 기준이되 높이로 상한
 """
+import os
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import argparse
 import sys
 
@@ -27,7 +29,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--frames", default="frames.npy")
     ap.add_argument("--engine",
-                    default="/home/taeho/portfolio/inferencetool/engines/sunxds_0.8.3_320_fp16.engine")
+                    default=os.path.join(_REPO_ROOT, "engines/sunxds_0.8.3_320_fp16.engine"))
     ap.add_argument("--crop", type=int, default=160)
     ap.add_argument("--conf", type=float, default=0.25)
     ap.add_argument("--head-cls", type=int, default=1)

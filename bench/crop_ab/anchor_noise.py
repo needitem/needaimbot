@@ -14,6 +14,8 @@
 측정: 각 좌표의 프레임간 백색 노이즈를 1차차분/√2 로 추정(표적이 움직이므로 추세는
 차분으로 제거된다). 그리고 현재 조준점 식과 대안들을 같은 척도로 비교한다.
 """
+import os
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import argparse
 import sys
 
@@ -39,7 +41,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--frames", default="frames.npy")
     ap.add_argument("--engine",
-                    default="/home/taeho/portfolio/inferencetool/engines/sunxds_0.8.3_320_fp16.engine")
+                    default=os.path.join(_REPO_ROOT, "engines/sunxds_0.8.3_320_fp16.engine"))
     ap.add_argument("--crop", type=int, default=160,
                     help="중앙 크롭 크기(0=네이티브 320)")
     ap.add_argument("--conf", type=float, default=0.25)

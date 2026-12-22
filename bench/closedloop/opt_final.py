@@ -6,13 +6,15 @@ Phase 2: 500 local refinement samples around top candidates
 Constraint: every trajectory MAE must be <= baseline MAE (no regression)
 """
 
+import os
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import sys
 import json
 import random
 import math
 import time
 
-sys.path.insert(0, '/home/taeho/portfolio/inferencetool/bench/closedloop')
+sys.path.insert(0, os.path.join(_REPO_ROOT, 'bench/closedloop'))
 import sim
 from sim import AimConfig, CONFIGS, TRAJECTORIES, run_sim
 
@@ -252,13 +254,13 @@ def main():
         'top_5': top5,
     }
 
-    out_path = '/home/taeho/portfolio/inferencetool/bench/closedloop/opt_final.json'
+    out_path = os.path.join(_REPO_ROOT, 'bench/closedloop/opt_final.json')
     with open(out_path, 'w') as f:
         json.dump(result, f, indent=2)
     print(f"\nSaved to {out_path}")
 
     # Also update optimal_params.json
-    opt_path = '/home/taeho/portfolio/inferencetool/bench/closedloop/optimal_params.json'
+    opt_path = os.path.join(_REPO_ROOT, 'bench/closedloop/optimal_params.json')
     with open(opt_path, 'w') as f:
         json.dump(result, f, indent=2)
     print(f"Updated {opt_path}")

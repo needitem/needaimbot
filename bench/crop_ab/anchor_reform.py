@@ -13,6 +13,8 @@ h 는 사람 박스 높이라 느리게 변하므로 무겁게 평활해도 편�
 
 평활 계수를 훑어 σ 와 '편향(느린 추종 지연)'을 함께 본다. 공짜인지 확인해야 한다.
 """
+import os
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import argparse
 import sys
 
@@ -32,7 +34,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--frames", default="frames.npy")
     ap.add_argument("--engine",
-                    default="/home/taeho/portfolio/inferencetool/engines/sunxds_0.8.3_320_fp16.engine")
+                    default=os.path.join(_REPO_ROOT, "engines/sunxds_0.8.3_320_fp16.engine"))
     ap.add_argument("--crop", type=int, default=160)
     ap.add_argument("--conf", type=float, default=0.25)
     a = ap.parse_args()

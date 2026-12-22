@@ -13,6 +13,8 @@
   2) 320 관측이 160 이 놓치는 표적을 실제로 잡는가 (시야 이득이 실재하는가)
 둘 중 하나라도 아니면 추론 2회를 쓸 이유가 없다. 같은 프레임에서 나란히 잰다.
 """
+import os
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import argparse
 import sys
 
@@ -32,7 +34,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--frames", default="frames.npy")
     ap.add_argument("--engine",
-                    default="/home/taeho/portfolio/inferencetool/engines/sunxds_0.8.3_320_fp16.engine")
+                    default=os.path.join(_REPO_ROOT, "engines/sunxds_0.8.3_320_fp16.engine"))
     ap.add_argument("--conf", type=float, default=0.25)
     a = ap.parse_args()
 

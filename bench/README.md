@@ -66,7 +66,7 @@ INT8 엔진은 calibration data 없이 빌드됨 (trtexec 자동 범위 할당).
 | `parity/compare.py` | CUDA vs Python 프레임별 패리티 검증 (run_parity.sh 에서 호출) |
 
 `frames.npy` 와 원시 calib CSV 는 커밋하지 않는다(gitignore). 큐레이션한 표본만
-`calib_rig_sample.csv` 로 남긴다. (`calib_rig_sample_v1.csv` 는 동일 내용 중복이어서 제거함.) 수집 모드는 `tools/measure.sh {deadtime|noise|off}` 로
+`calib_rig_sample.csv` 로 남긴다. (`calib_rig_sample_v1.csv` 는 동일 내용 중복이어서 제거함.) 수집 모드는 설정의 `calibration_log_enabled`(기록)와 `calibration_step_px`(스텝 주입) 로
 켜고 끈다 — 손으로 진단 키를 토글하다 두 번 되돌리는 걸 놓쳤다.
 
 ## 하네스를 쓸 때 걸린 함정 (전부 실제로 겪음)
@@ -110,7 +110,7 @@ INT8 엔진은 calibration data 없이 빌드됨 (trtexec 자동 범위 할당).
   오히려 정답에 가까웠다(6% vs 12% 오차, 방향도 반대).
   통계량을 고른 뒤에 **그 데이터가 실사용 조건인지**를 물었어야 했다.
   실전에서 재보니 교전은 레이트를 거의 안 떨어뜨린다(238→231).
-  → 레이트는 **플레이 수집의 조준 중 평균**으로 잡는다(`tools/measure.sh play`).
+  → 레이트는 **플레이 수집의 조준 중 평균**으로 잡는다(`calibration_log_enabled=true`).
 
 - **그런데 그 12% 오차의 대가가 사실상 없었다.** 실제 플랜트에서 네 후보(206/246/231
   환산 × w)의 총에러 폭이 **2.1%** 다. 위의 평탄성 결과 그대로다 — 환산비를 12%

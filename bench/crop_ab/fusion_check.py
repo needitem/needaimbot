@@ -15,6 +15,8 @@ Decodes BOTH the best head box and the best body box per frame, maps each to the
 aim point the controller would use, and measures per-frame noise plus their
 correlation.
 """
+import os
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import argparse
 import sys
 
@@ -50,7 +52,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--frames", default="frames.npy")
     ap.add_argument("--engine",
-                    default="/home/taeho/portfolio/inferencetool/engines/sunxds_0.8.3_320_fp16.engine")
+                    default=os.path.join(_REPO_ROOT, "engines/sunxds_0.8.3_320_fp16.engine"))
     ap.add_argument("--crop", type=int, default=160)
     ap.add_argument("--conf", type=float, default=0.25)
     ap.add_argument("--head-cls", type=int, default=1)

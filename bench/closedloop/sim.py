@@ -27,6 +27,8 @@ Noise / real-world sources:
   - Non-linear camera (slight high-speed deceleration)
 """
 
+import os
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import math
 import dataclasses
 import json
@@ -1019,7 +1021,7 @@ def main():
         print()
 
     # Save JSON for further analysis
-    with open("/home/taeho/portfolio/inferencetool/bench/closedloop/results.json", "w") as f:
+    with open(os.path.join(_REPO_ROOT, "bench/closedloop/results.json"), "w") as f:
         json.dump(all_results, f, indent=2)
     print("Results saved to bench/closedloop/results.json")
 

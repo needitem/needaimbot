@@ -12,6 +12,8 @@ sigma~4px 면 차분은 sigma~5.7px/frame - 그래서 v_ema 0.2 로 무겁게 �
 부드럽게 움직이는 표적에서는 속도 추정이 매끄러워야 하므로 '추정의 2차 차분'
 (= 가속도 노이즈) 이 작을수록 정밀하다.
 """
+import os
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import argparse
 import sys
 
@@ -36,7 +38,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--frames", default="frames.npy")
     ap.add_argument("--engine",
-                    default="/home/taeho/portfolio/inferencetool/engines/sunxds_0.8.3_320_fp16.engine")
+                    default=os.path.join(_REPO_ROOT, "engines/sunxds_0.8.3_320_fp16.engine"))
     ap.add_argument("--crop", type=int, default=160)
     ap.add_argument("--conf", type=float, default=0.25)
     ap.add_argument("--pad", type=float, default=0.15, help="박스 주변 여유 비율")

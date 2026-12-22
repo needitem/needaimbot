@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Random-search optimizer for PD controller gains using closed-loop simulation."""
 
+import os
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import sys
-sys.path.insert(0, '/home/taeho/portfolio/inferencetool/bench/closedloop')
+sys.path.insert(0, os.path.join(_REPO_ROOT, 'bench/closedloop'))
 from sim import *
 
 import json
@@ -135,7 +137,7 @@ def main():
         'production_default_score': round(default_score, 6),
     }
 
-    out_path = '/home/taeho/portfolio/inferencetool/bench/closedloop/opt_pd_gains.json'
+    out_path = os.path.join(_REPO_ROOT, 'bench/closedloop/opt_pd_gains.json')
     with open(out_path, 'w') as f:
         json.dump(output, f, indent=2)
 

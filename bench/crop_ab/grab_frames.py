@@ -7,7 +7,7 @@ make things worse? Guessing is not good enough - upscaling adds no information,
 so the whole benefit rests on the detection head having more output-grid cells
 per target, which is model-specific and must be measured.
 
-Reassembles the V2 chunk protocol (44-byte header, see game_pc/src/main.cpp).
+Reassembles the V2 chunk protocol (44-byte header, see game_pc_rust/src/udp.rs).
 The aim app must be stopped while this runs - it binds the same port.
 
   ./grab_frames.py --count 300 --out frames.npy
