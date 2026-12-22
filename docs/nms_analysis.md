@@ -3,57 +3,54 @@
 ## 1. What the Current Pipeline Actually Does
 
 The postprocessing in `inference_pc/needaimbot/cuda/simple_postprocess.cu` is **not NMS**
-in any traditional sense. It is a **fused decode-select-aim pipeline** implemented as
-two back-to-back CUDA kernels that together find the single best target and compute the
-mouse movement in one shot.
+in any traditional sense. It is a **one-pass fused decode-select-aim pipeline** implemented
+as a **single-block CUDA kernel** (`fusedPostprocessKernel`, up to 512 threads) that finds
+the single best target and computes the mouse movement in one launch with zero intermediate
+global-memory handoff.
 
-### Stage 1: `stage1DecodeAndSelectKernel`
+### Phase 1: Vectorized Score Scan & Warp/Block Reduction (`fusedPostprocessKernel`)
 
-Each thread decodes one YOLO anchor box from the raw model output (FP16 or FP32),
-applies confidence filtering and class-mask filtering, and then participates in two
-parallel warp-level reductions:
+Each thread scans `kVec` consecutive YOLO anchors per load (`uint4` / `float4`, up to
+128-bit reads: 8 FP16 or 4 FP32 anchors per load), applies confidence and allowed-class
+bitmask filtering, decodes box coordinates only for passing anchors, and participates in
+two parallel warp-level reductions followed by a warp-0 cross-warp reduction in shared
+memory:
 
 | Track            | Reduction          | Purpose                                            |
 |------------------|--------------------|-----------------------------------------------------|
 | **Nearest**      | `warpReduceDistMin`| Find the detection whose aim point is closest to the screen crosshair, with body-priority ranking (body always outranks head, head is fallback only). |
 | **Sticky (IoU)** | `warpReduceIouMax` | Find the detection with the highest stickiness score against the previous frame's tracked target (IoU + distance-based continuity). |
 
-Each thread block writes its per-track winner to global memory (one candidate per
-block, per track). With typical configs this is 4-16 blocks, so the intermediate buffer
-is tiny.
+### Phase 2: Target State Machine & Hybrid-C Controller (lane 0 of warp 0)
 
-### Stage 2: `stage2FinalizeKernel`
-
-A single block reduces the stage-1 candidates across blocks (same two reductions), then
-runs the full target-selection state machine:
+Without leaving the kernel, thread 0 runs the target-selection state machine:
 
 1. **IoU stickiness** -- if the best sticky candidate exceeds the threshold, keep
    tracking it (hysteresis prevents flicker).
 2. **Nearest fallback** -- otherwise, acquire the nearest-to-crosshair candidate.
 3. **Track persistence** -- if no detection is found this frame but one existed
    recently, hold the crosshair still for `track_persistence_frames` to bridge brief
-   detection gaps.
-4. **Fresh-acquire reset** -- a target with zero overlap to the previous track is
-   treated as a new enemy; filters, velocity, and derivative state are wiped to prevent
+   detection gaps while advancing the in-flight ring with `(0, 0)`.
+4. **Fresh-acquire reset** -- a target with zero overlap/continuity to the previous track
+   is treated as a new enemy; filter, velocity, and height-EMA state are wiped to prevent
    the aim from dragging across the gap between two objects.
 
-Once the single chosen target is determined, Stage 2 computes the aim point (with
-`aim_h_ema` for quieter body observations) and calls `computeAimMovement()` in
-`pd_controller.cuh`, which runs:
+Once the single chosen target is determined, thread 0 computes the aim point (with
+`kAimHEma` for quieter body observations) and calls `computeAimMovement()` in
+`pd_controller.cuh` (Hybrid-C controller), which runs:
 
-- One Euro adaptive low-pass on the target center (jitter suppression)
-- Ego-corrected velocity estimation via the in-flight ring
-- Dead-time compensation (subtract in-flight moves the measurement hasn't seen yet)
-- Target-side extrapolation (`predict_frames`)
-- Nonlinear P + D convergence
-- Output feedforward (`ff_gain`)
-- Max-step clamp
-- Vertical strength trim (`aim_y_scale`)
+- 4-hypothesis delay-bank Smith predictor (`D = {0, 1, 2, 3}` frames) over the in-flight ring
+- Alpha-beta filter with growing-memory startup and innovation-adaptive alpha
+- Biquad TDF-II harmonic rejection (`F(1) = 1` gain constraint)
+- Soft deadzone + SMC velocity feedforward (`kp * g * e + (1 - kp) * geq * v`)
+- Vertical strength trim (`aim_y_scale`) and radial max-step clamp (`max_step`)
 - Sub-pixel residual accumulation and integer mouse delta emission
 
 The entire pipeline produces a single `InferenceResult` struct (48 bytes, one cache
-line) that is DMA'd to the host in a single D2H copy. There is no intermediate
-detection list, no box array, no sorting -- just one target and one mouse delta.
+line). On Tegra/Orin unified memory, the kernel writes straight into mapped pinned host
+memory (zero D2H copy); on discrete GPUs, it is transferred in a single 48-byte D2H copy.
+There is no intermediate detection list, no box array, no sorting -- just one target and
+one mouse delta.
 
 ### Key Architectural Insight
 
@@ -97,7 +94,7 @@ to:
 3. Run the entire PD controller pipeline
 
 This would be strictly **more** work than the current approach, which skips the box
-list entirely and fuses everything into two kernel launches.
+list entirely and fuses everything into a single kernel launch.
 
 ## 3. What Would Be Required to Use EfficientNMS
 
@@ -123,28 +120,30 @@ Integrating EfficientNMS would require **un-fusing** the pipeline:
 
 ### Performance Impact
 
-The current pipeline launches **2 kernels** total. The EfficientNMS approach would
-require:
+The current pipeline launches **1 kernel** total (~10-11us measured on Jetson Orin for
+2100 anchors). The EfficientNMS approach would require:
 
 1. EfficientNMS plugin execution (~0.1-0.3ms on typical hardware)
 2. Post-NMS selection kernel (new)
-3. PD controller kernel (extracted from current Stage 2)
+3. Aim controller kernel (extracted from current fused kernel)
 
-This is **3 kernel launches** instead of 2, plus the NMS plugin does work we don't
+This is **3 kernel launches** instead of 1, plus the NMS plugin does work we don't
 need (sorting boxes, computing pairwise IoU for spatial suppression). The current
-Stage 1 already discards >99% of candidates via confidence filtering before the
-warp reduction, so there is no redundant-box problem to solve.
+vectorized score scan already discards >99% of candidates via confidence filtering
+before decoding box coordinates or running the warp reduction, so there is no
+redundant-box problem to solve.
 
-**Estimated latency impact: +0.1 to +0.4ms**, which at 230fps (4.3ms/frame) is a
-5-10% regression in the postprocess stage for zero functional benefit.
+**Estimated latency impact: +0.1 to +0.4ms**, which at 240fps (4.17ms/frame) is a
+significant regression in the postprocess stage for zero functional benefit.
 
 ### Additional Costs
 
-- **Complexity**: the fused pipeline is ~880 lines in one file with no intermediate
-  allocations. Un-fusing it splits the logic across the TensorRT graph and multiple
-  kernels, with a variable-length intermediate buffer.
+- **Complexity**: the fused pipeline is self-contained in `simple_postprocess.cu` +
+  `pd_controller.cuh` with zero intermediate global allocations. Un-fusing it splits the
+  logic across the TensorRT graph and multiple kernels, with a variable-length
+  intermediate buffer.
 - **Memory**: EfficientNMS allocates workspace for sorting; the current pipeline uses
-  only `max_candidate_blocks` entries of fixed-size shared memory.
+  only shared memory for up to 16 warp results inside a single block.
 - **Maintainability**: the AimConfig/AimState contract is currently self-contained
   in `simple_postprocess.h` + `pd_controller.cuh`. Splitting it across a TensorRT
   plugin boundary adds a versioning surface.
@@ -158,12 +157,12 @@ with fused aim computation) and is already optimal for it:
 
 - **Zero unnecessary work**: no pairwise IoU for spatial suppression (not needed),
   no sorting, no variable-length output allocation.
-- **Minimal kernel launches**: 2 total, with warp-level reductions that fully utilize
-  the GPU's SIMT model.
+- **Minimal kernel launches**: 1 single-block launch total, with vectorized score reads
+  and warp-level reductions.
 - **Fused output**: the mouse delta comes out of the same kernel that selects the
-  target, eliminating a round-trip through global memory.
+  target, eliminating any intermediate round-trip through global memory.
 - **Latency-optimal**: the pipeline is on the critical path of a real-time control
-  loop running at 230+ fps; every microsecond matters.
+  loop running at 240fps; every microsecond matters.
 
 TensorRT EfficientNMS solves a different problem (multi-box spatial suppression) and
 would add latency, complexity, and memory overhead without improving any metric that
