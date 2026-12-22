@@ -1,18 +1,19 @@
 //! GamePC Screen Capture UDP Streamer — Rust port.
 //!
 //! Captures the Windows desktop via DXGI Desktop Duplication (DDA) and streams
-//! BGRA frames over UDP to the Jetson inference PC.  Wire format is
+//! RGB frames over UDP to the Jetson inference PC.  Wire format is
 //! byte-identical to the C++ version.
 
 mod capture; // Worker B creates this — DDA capture implementation
 mod config;
 mod frame; // Worker B creates this — LatestFrameSlot condvar slot
+mod pixel;
 mod stats;
 mod udp;
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
@@ -22,7 +23,8 @@ use config::{clamp_packet_payload_bytes, load_config, parse_args, save_config, C
 use frame::LatestFrameSlot;
 use stats::{print_stats_line, StreamStats};
 use udp::{
-    read_frame_credit, send_frame_udp, warn_if_payload_exceeds_mtu, UDP_PIXEL_FORMAT_BGRA,
+    read_frame_credit, send_frame_udp, wait_socket_readable, warn_if_payload_exceeds_mtu,
+    UDP_PIXEL_FORMAT_RGB,
 };
 
 // ---------------------------------------------------------------------------
@@ -35,28 +37,26 @@ static RUNNING: AtomicBool = AtomicBool::new(true);
 // Windows realtime hints
 // ---------------------------------------------------------------------------
 
-/// Apply Windows thread priority and ideal-processor hints.
+/// Apply Windows thread priority hint.
+///
+/// Deliberately avoids `SetThreadIdealProcessor(cpu_count - 1 - offset)`: on
+/// modern Intel hybrid CPUs (12th-14th gen / Core Ultra) the highest logical
+/// indices are E-cores. Leaving ideal-processor unset lets Windows Thread
+/// Director place `HIGH_PRIORITY_CLASS` + `THREAD_PRIORITY_HIGHEST` threads on
+/// available P-cores.
 ///
 /// On non-Windows platforms this is a no-op (the code is cross-compiled for
 /// Windows but we keep it compilable everywhere for `cargo check` on the dev
 /// host).
 #[cfg(target_os = "windows")]
-fn apply_windows_realtime_hint(thread_name: Option<&str>, ideal_processor_offset: u32) {
+fn apply_windows_realtime_hint(thread_name: Option<&str>, _ideal_processor_offset: u32) {
     use windows::Win32::System::Threading::{
-        GetActiveProcessorCount, GetCurrentThread, SetThreadIdealProcessor, SetThreadPriority,
-        ALL_PROCESSOR_GROUPS, THREAD_PRIORITY_HIGHEST,
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
     };
 
     unsafe {
         let thread = GetCurrentThread();
-        SetThreadPriority(thread, THREAD_PRIORITY_HIGHEST);
-
-        let cpu_count = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS as u16);
-        if cpu_count > 1 {
-            let offset = ideal_processor_offset.min(cpu_count - 1);
-            let processor = cpu_count - 1 - offset;
-            SetThreadIdealProcessor(thread, processor);
-        }
+        let _ = SetThreadPriority(thread, THREAD_PRIORITY_HIGHEST);
     }
 
     // SetThreadDescription is optional (Win10 1607+). We skip the dynamic
@@ -100,12 +100,134 @@ fn set_high_priority_class() {
         GetCurrentProcess, SetPriorityClass, HIGH_PRIORITY_CLASS,
     };
     unsafe {
-        SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
+        let _ = SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
     }
 }
 
 #[cfg(not(target_os = "windows"))]
 fn set_high_priority_class() {}
+
+// ---------------------------------------------------------------------------
+// Temporary High Performance power plan (restored on exit / Ctrl-C / close)
+// ---------------------------------------------------------------------------
+
+#[cfg(target_os = "windows")]
+mod power_plan {
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    // GUID_MIN_POWER_SAVINGS (High Performance): 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
+    const HIGH_PERF_GUID: Guid = Guid {
+        data1: 0x8c5e7fda,
+        data2: 0xe8bf,
+        data3: 0x4a96,
+        data4: [0x9a, 0x85, 0xa6, 0xe2, 0x3a, 0x8c, 0x63, 0x5c],
+    };
+
+    // Ultimate Performance: e9a42b02-d5df-448d-aa00-03f14749eb61
+    const ULTIMATE_PERF_GUID: Guid = Guid {
+        data1: 0xe9a42b02,
+        data2: 0xd5df,
+        data3: 0x448d,
+        data4: [0xaa, 0x00, 0x03, 0xf1, 0x47, 0x49, 0xeb, 0x61],
+    };
+
+    #[link(name = "powrprof")]
+    extern "system" {
+        fn PowerGetActiveScheme(user_root_power_key: *mut c_void, active_policy_guid: *mut *mut Guid) -> u32;
+        fn PowerSetActiveScheme(user_root_power_key: *mut c_void, scheme_guid: *const Guid) -> u32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(hmem: *mut c_void) -> *mut c_void;
+    }
+
+    static SAVED_SCHEME: Mutex<Option<Guid>> = Mutex::new(None);
+    static NEEDS_RESTORE: AtomicBool = AtomicBool::new(false);
+
+    pub struct PowerPlanGuard;
+
+    impl PowerPlanGuard {
+        /// Switch to High Performance for the lifetime of the streamer, saving
+        /// the current power plan so it is restored on exit. No-op if already
+        /// on High Performance or Ultimate Performance.
+        pub fn activate_high_performance() -> Self {
+            unsafe {
+                let mut active_ptr: *mut Guid = std::ptr::null_mut();
+                if PowerGetActiveScheme(std::ptr::null_mut(), &mut active_ptr) != 0
+                    || active_ptr.is_null()
+                {
+                    eprintln!("Warning: failed to query active Windows power plan");
+                    return Self;
+                }
+                let orig = *active_ptr;
+                LocalFree(active_ptr as *mut c_void);
+
+                if orig == HIGH_PERF_GUID || orig == ULTIMATE_PERF_GUID {
+                    println!("Power plan: already High/Ultimate Performance");
+                    return Self;
+                }
+
+                if let Ok(mut slot) = SAVED_SCHEME.lock() {
+                    *slot = Some(orig);
+                }
+                if PowerSetActiveScheme(std::ptr::null_mut(), &HIGH_PERF_GUID) == 0 {
+                    NEEDS_RESTORE.store(true, Ordering::SeqCst);
+                    println!("Power plan: switched to High Performance (will restore on exit)");
+                } else {
+                    eprintln!("Warning: failed to switch Windows power plan to High Performance");
+                }
+            }
+            Self
+        }
+    }
+
+    /// Idempotent restore — safe to call from both `Drop` and `SetConsoleCtrlHandler`.
+    pub fn restore() {
+        if !NEEDS_RESTORE.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(mut slot) = SAVED_SCHEME.lock() {
+            if let Some(orig) = slot.take() {
+                unsafe {
+                    if PowerSetActiveScheme(std::ptr::null_mut(), &orig) == 0 {
+                        println!("Power plan: restored previous Windows power plan");
+                    } else {
+                        eprintln!("Warning: failed to restore previous Windows power plan");
+                    }
+                }
+            }
+        }
+    }
+
+    impl Drop for PowerPlanGuard {
+        fn drop(&mut self) {
+            restore();
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod power_plan {
+    pub struct PowerPlanGuard;
+    impl PowerPlanGuard {
+        pub fn activate_high_performance() -> Self {
+            Self
+        }
+    }
+    pub fn restore() {}
+}
 
 // ---------------------------------------------------------------------------
 // Exe directory helper
@@ -276,8 +398,8 @@ fn main() {
         println!("Capture mode: absolute top-left (CaptureX/Y)");
     }
 
-    let wire_bpp: u8 = 4; // BGRA = 4 bytes/pixel
-    let wire_pixel_format: u8 = UDP_PIXEL_FORMAT_BGRA;
+    let wire_bpp: u8 = 3; // RGB = 3 bytes/pixel
+    let wire_pixel_format: u8 = UDP_PIXEL_FORMAT_RGB;
     let effective_payload = clamp_packet_payload_bytes(config.packet_payload_bytes);
     warn_if_payload_exceeds_mtu(effective_payload);
     let max_payload = effective_payload as usize;
@@ -327,7 +449,7 @@ fn main() {
         .unwrap_or_else(|| "auto".to_string());
 
     println!(
-        "GamePC Streamer (BGRA, {}B payload, UDP V3) started",
+        "GamePC Streamer (RGB, {}B payload, UDP V3) started",
         max_payload
     );
     println!("Sending to: {}:{}", config.inference_ip, config.send_port);
@@ -340,6 +462,7 @@ fn main() {
     println!("Press Ctrl+C to exit\n");
 
     // ---- OS tuning ----
+    let _power_plan_guard = power_plan::PowerPlanGuard::activate_high_performance();
     let high_res_timer = enable_high_res_timer();
     if !high_res_timer {
         eprintln!("Warning: failed to enable 1ms timer resolution");
@@ -354,6 +477,28 @@ fn main() {
 
     let credit_recovery_timeout =
         Duration::from_millis(config.credit_timeout_ms.clamp(5, 1000) as u64);
+    let credit_recovery_us = credit_recovery_timeout.as_micros() as i64;
+    let program_start = Instant::now();
+
+    // Shared send serialization so capture-main can send inline when a credit is
+    // already ready (zero thread-hop fast path) while sender_thread only handles
+    // frames deferred during credit=0 windows.
+    // Lock order: send_frame_id -> latest_frame.data. A frame leaves the slot only
+    // under send_frame_id, so an older frame can never be sent after a newer one.
+    let send_frame_id = Arc::new(Mutex::new(0u32));
+    let last_send_attempt_us = Arc::new(AtomicI64::new(-credit_recovery_us));
+    let has_deferred_frame = Arc::new(AtomicBool::new(false));
+
+    fn try_consume_credit(credits: &AtomicI32) -> bool {
+        let mut cur = credits.load(Ordering::Acquire);
+        while cur > 0 {
+            match credits.compare_exchange_weak(cur, cur - 1, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return true,
+                Err(next) => cur = next,
+            }
+        }
+        false
+    }
 
     let socket = Arc::new(socket);
 
@@ -369,6 +514,9 @@ fn main() {
             apply_windows_realtime_hint(Some("udp-credit"), 1);
             while RUNNING.load(Ordering::Relaxed) {
                 let notify = || {
+                    // Brief lock synchronizes credit visibility with sender_thread's
+                    // wait_timeout_while predicate to prevent lost wakeups.
+                    drop(credit_latest.data.lock());
                     credit_latest.cv.notify_one();
                 };
                 let mut got_any = false;
@@ -382,94 +530,116 @@ fn main() {
                     got_any = true;
                 }
                 if !got_any {
-                    // Brief sleep to avoid busy-spinning when no data arrives.
-                    std::thread::sleep(Duration::from_millis(1));
+                    // Block in select() up to 1ms so incoming credits and
+                    // clock-sync pings wake immediately instead of sleeping 1ms.
+                    wait_socket_readable(&credit_socket, 1);
                 }
             }
         })
         .expect("failed to spawn credit thread");
 
-    // ---- 11. Sender thread ----
+    // ---- 11. Sender thread (deferred credit=0 / recovery sends) ----
     let send_socket = Arc::clone(&socket);
     let send_frame_credits = Arc::clone(&frame_credits);
     let send_min_id = Arc::clone(&min_credit_frame_id);
     let send_stats = Arc::clone(&stats);
     let send_latest = Arc::clone(&latest_frame);
+    let send_frame_id_thr = Arc::clone(&send_frame_id);
+    let send_last_attempt_us = Arc::clone(&last_send_attempt_us);
+    let send_has_deferred = Arc::clone(&has_deferred_frame);
     let sender_thread = std::thread::Builder::new()
         .name("udp-send".into())
         .spawn(move || {
             apply_windows_realtime_hint(Some("udp-send"), 0);
-            let mut bgra_local: Vec<u8> = Vec::new();
-            let mut frame_id: u32 = 0;
+            let mut rgb_local: Vec<u8> = Vec::new();
             let mut last_sent_sequence: u64 = 0;
-            let mut last_send_attempt = Instant::now() - credit_recovery_timeout;
 
             while RUNNING.load(Ordering::Relaxed) {
-                let mut send_width: u16 = 0;
-                let mut send_height: u16 = 0;
-                let mut send_capture_unix_micros: u64 = 0;
-
                 // Wait for a new frame + credit (or recovery timeout).
+                // wait_timeout_while checks the predicate BEFORE sleeping, so
+                // an already-ready frame + credit sends immediately without a
+                // spurious 1ms sleep.
                 {
-                    let mut lock = send_latest.data.lock().unwrap();
-                    lock = send_latest
+                    let (lock, wait) = send_latest
                         .cv
-                        .wait_timeout(lock, Duration::from_millis(1))
-                        .unwrap()
-                        .0;
+                        .wait_timeout_while(
+                            send_latest.data.lock().unwrap(),
+                            Duration::from_millis(1),
+                            |state| {
+                                let has_new_frame =
+                                    state.has_frame && state.sequence != last_sent_sequence;
+                                if !has_new_frame {
+                                    return !state.stopped;
+                                }
+                                if send_frame_credits.load(Ordering::Acquire) > 0 {
+                                    return false;
+                                }
+                                let now_us = program_start.elapsed().as_micros() as i64;
+                                now_us - send_last_attempt_us.load(Ordering::Acquire)
+                                    < credit_recovery_us
+                            },
+                        )
+                        .unwrap();
 
                     if lock.stopped && !lock.has_frame {
                         break;
                     }
+                    if wait.timed_out() {
+                        continue;
+                    }
+                }
+
+                let mut fid_guard = send_frame_id_thr.lock().unwrap();
+                let (send_width, send_height, send_capture_unix_micros) = {
+                    // Re-check: capture-main may have sent a newer frame inline and
+                    // discarded this one, or replaced it, since the wait returned.
+                    let mut lock = send_latest.data.lock().unwrap();
                     if !lock.has_frame || lock.sequence == last_sent_sequence {
                         continue;
                     }
 
-                    let has_credit =
-                        send_frame_credits.load(Ordering::Acquire) > 0;
-                    let is_recovery = !has_credit
-                        && Instant::now().duration_since(last_send_attempt)
-                            >= credit_recovery_timeout;
-                    if !has_credit && !is_recovery {
+                    let consumed_credit = try_consume_credit(&send_frame_credits);
+                    let now_us = program_start.elapsed().as_micros() as i64;
+                    let is_recovery = !consumed_credit
+                        && (now_us - send_last_attempt_us.load(Ordering::Acquire))
+                            >= credit_recovery_us;
+                    if !consumed_credit && !is_recovery {
                         continue;
                     }
-                    if has_credit {
-                        send_frame_credits.fetch_sub(1, Ordering::AcqRel);
-                    } else {
+                    if !consumed_credit {
                         send_stats.recovery_sends.fetch_add(1, Ordering::Relaxed);
                     }
 
-                    send_width = lock.width;
-                    send_height = lock.height;
                     last_sent_sequence = lock.sequence;
-                    send_capture_unix_micros = lock.capture_unix_micros;
-                    std::mem::swap(&mut bgra_local, &mut lock.bgra);
+                    std::mem::swap(&mut rgb_local, &mut lock.rgb);
                     lock.has_frame = false;
-                }
+                    send_has_deferred.store(false, Ordering::Release);
+                    (lock.width, lock.height, lock.capture_unix_micros)
+                };
 
-                if bgra_local.is_empty() || send_width == 0 || send_height == 0 {
+                if rgb_local.is_empty() || send_width == 0 || send_height == 0 {
                     continue;
                 }
 
-                let frame_size = bgra_local.len();
+                let frame_size = rgb_local.len();
                 if frame_size == 0 || frame_size > u32::MAX as usize {
                     continue;
                 }
+
                 send_stats.output_frames.fetch_add(1, Ordering::Relaxed);
 
-                let requested_min =
-                    send_min_id.load(Ordering::Acquire);
-                if frame_id < requested_min {
-                    frame_id = requested_min;
+                let requested_min = send_min_id.load(Ordering::Acquire);
+                if *fid_guard < requested_min {
+                    *fid_guard = requested_min;
                 }
 
                 let send_start = Instant::now();
                 let result = send_frame_udp(
                     &send_socket,
                     &dest_addr,
-                    &bgra_local,
+                    &rgb_local,
                     frame_size,
-                    frame_id,
+                    *fid_guard,
                     send_width,
                     send_height,
                     wire_pixel_format,
@@ -488,8 +658,11 @@ fn main() {
                     Ordering::Relaxed,
                 );
 
-                frame_id = frame_id.wrapping_add(1);
-                last_send_attempt = Instant::now();
+                *fid_guard = fid_guard.wrapping_add(1);
+                send_last_attempt_us.store(
+                    program_start.elapsed().as_micros() as i64,
+                    Ordering::Release,
+                );
 
                 if result.would_block {
                     send_stats.would_block_drops.fetch_add(1, Ordering::Relaxed);
@@ -507,6 +680,12 @@ fn main() {
         .expect("failed to spawn sender thread");
 
     // ---- 12. Main capture loop ----
+    // When TargetFPS >= monitor refresh rate, DDA `AcquireNextFrame` is already
+    // paced by monitor presents: do not run an extra software sleep cap (which
+    // on Windows has 1ms quantization and shifts past the next present when
+    // combined with immediate single-staging GPU readback).
+    let rate_cap_active =
+        selected_output.refresh_hz <= 0 || config.target_fps < selected_output.refresh_hz;
     let min_capture_interval =
         Duration::from_micros((1_000_000.0 / config.target_fps as f64) as u64);
     let mut last_capture_time = Instant::now() - min_capture_interval;
@@ -519,11 +698,14 @@ fn main() {
     apply_windows_realtime_hint(Some("capture-main"), 2);
 
     while RUNNING.load(Ordering::Relaxed) {
-        // Rate cap: sleep only when capturing faster than TargetFPS.
-        let next_allowed = last_capture_time + min_capture_interval;
-        let now = Instant::now();
-        if now < next_allowed {
-            std::thread::sleep(next_allowed - now);
+        // Rate cap: only when TargetFPS is intentionally below monitor refresh
+        // (or refresh rate is unknown).
+        if rate_cap_active {
+            let next_allowed = last_capture_time + min_capture_interval;
+            let now = Instant::now();
+            if now < next_allowed {
+                std::thread::sleep(next_allowed - now);
+            }
         }
 
         // Capture
@@ -540,7 +722,9 @@ fn main() {
         stats.capture_attempts.fetch_add(1, Ordering::Relaxed);
 
         if result.success {
-            last_capture_time = Instant::now();
+            // Anchor pacing to AcquireNextFrame completion (before GPU readback)
+            // so readback time does not push the next capture deadline forward.
+            last_capture_time = result.acquired_at.unwrap_or(t2);
             stats.captured_frames.fetch_add(1, Ordering::Relaxed);
             stats.total_capture_us.fetch_add(
                 t2.duration_since(t1).as_micros() as i64,
@@ -553,17 +737,81 @@ fn main() {
                 .total_readback_us
                 .fetch_add(result.readback_us, Ordering::Relaxed);
 
-            // Post to latest-frame slot
-            {
-                let mut lock = latest_frame.data.lock().unwrap();
-                std::mem::swap(&mut lock.bgra, &mut frame_data);
-                lock.width = config.capture_width as u16;
-                lock.height = config.capture_height as u16;
-                lock.capture_unix_micros = result.capture_unix_micros;
-                lock.has_frame = true;
-                lock.sequence += 1;
+            // Fast path: when no send is in progress and a credit is ready,
+            // transmit inline on capture-main (avoids LatestFrameSlot mutex,
+            // Vec swap, and Windows condvar/thread wakeup latency).
+            let mut sent_inline = false;
+            if let Ok(mut fid_guard) = send_frame_id.try_lock() {
+                if try_consume_credit(&frame_credits) {
+                    if has_deferred_frame.load(Ordering::Acquire) {
+                        let mut slot_lock = latest_frame.data.lock().unwrap();
+                        slot_lock.has_frame = false;
+                        has_deferred_frame.store(false, Ordering::Release);
+                    }
+                    let frame_size = frame_data.len();
+                    if frame_size > 0 && frame_size <= u32::MAX as usize {
+                        stats.output_frames.fetch_add(1, Ordering::Relaxed);
+                        let requested_min = min_credit_frame_id.load(Ordering::Acquire);
+                        if *fid_guard < requested_min {
+                            *fid_guard = requested_min;
+                        }
+                        let send_start = Instant::now();
+                        let send_res = send_frame_udp(
+                            &socket,
+                            &dest_addr,
+                            &frame_data,
+                            frame_size,
+                            *fid_guard,
+                            config.capture_width as u16,
+                            config.capture_height as u16,
+                            wire_pixel_format,
+                            wire_bpp,
+                            max_payload,
+                            result.capture_unix_micros,
+                        );
+                        let send_elapsed = send_start.elapsed();
+                        stats.total_send_us.fetch_add(
+                            send_elapsed.as_micros() as i64,
+                            Ordering::Relaxed,
+                        );
+                        stats.total_packets.fetch_add(
+                            send_res.total_packets as u64,
+                            Ordering::Relaxed,
+                        );
+                        *fid_guard = fid_guard.wrapping_add(1);
+                        last_send_attempt_us.store(
+                            program_start.elapsed().as_micros() as i64,
+                            Ordering::Release,
+                        );
+                        if send_res.would_block {
+                            stats.would_block_drops.fetch_add(1, Ordering::Relaxed);
+                        }
+                        if !send_res.sent {
+                            stats.dropped_frames.fetch_add(1, Ordering::Relaxed);
+                        } else {
+                            stats.sent_frames.fetch_add(1, Ordering::Relaxed);
+                            stats
+                                .total_bytes
+                                .fetch_add(frame_size as u64, Ordering::Relaxed);
+                        }
+                    }
+                    sent_inline = true;
+                }
             }
-            latest_frame.cv.notify_one();
+            if !sent_inline {
+                // Slow path: credit=0 or sender_thread busy -> hand off to sender_thread.
+                {
+                    let mut lock = latest_frame.data.lock().unwrap();
+                    std::mem::swap(&mut lock.rgb, &mut frame_data);
+                    lock.width = config.capture_width as u16;
+                    lock.height = config.capture_height as u16;
+                    lock.capture_unix_micros = result.capture_unix_micros;
+                    lock.has_frame = true;
+                    lock.sequence += 1;
+                    has_deferred_frame.store(true, Ordering::Release);
+                }
+                latest_frame.cv.notify_one();
+            }
         } else {
             stats.skipped_frames.fetch_add(1, Ordering::Relaxed);
             stats
@@ -605,23 +853,52 @@ fn main() {
 }
 
 // ---------------------------------------------------------------------------
-// Ctrl+C handler
+// Ctrl+C / console-close handler
 // ---------------------------------------------------------------------------
 
+#[cfg(target_os = "windows")]
 fn ctrlc_handler() -> Result<(), Box<dyn std::error::Error>> {
-    // Use the C runtime's signal() which is available on both Windows (MSVCRT)
-    // and POSIX without an extra crate dependency.
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetConsoleCtrlHandler(
+            handler_routine: Option<unsafe extern "system" fn(u32) -> i32>,
+            add: i32,
+        ) -> i32;
+    }
+
+    const CTRL_C_EVENT: u32 = 0;
+    const CTRL_BREAK_EVENT: u32 = 1;
+
+    unsafe extern "system" fn console_handler(ctrl_type: u32) -> i32 {
+        RUNNING.store(false, Ordering::SeqCst);
+        if ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT {
+            // Let main() exit cleanly and restore power plan + timer via Drop.
+            return 1;
+        }
+        // CTRL_CLOSE_EVENT / CTRL_LOGOFF_EVENT / CTRL_SHUTDOWN_EVENT:
+        // Windows may terminate the process before main() unwinds, so restore
+        // the power plan and timer resolution immediately here.
+        power_plan::restore();
+        disable_high_res_timer();
+        0
+    }
+
     unsafe {
-        signal(2 /* SIGINT */, sigint_handler);
+        SetConsoleCtrlHandler(Some(console_handler), 1);
     }
     Ok(())
 }
 
-extern "C" fn sigint_handler(_sig: i32) {
-    RUNNING.store(false, Ordering::SeqCst);
-}
-
-// Binding to the C runtime signal() — available on Windows (MSVCRT) and POSIX.
-extern "C" {
-    fn signal(sig: std::os::raw::c_int, handler: extern "C" fn(i32)) -> usize;
+#[cfg(not(target_os = "windows"))]
+fn ctrlc_handler() -> Result<(), Box<dyn std::error::Error>> {
+    extern "C" {
+        fn signal(sig: std::os::raw::c_int, handler: extern "C" fn(i32)) -> usize;
+    }
+    extern "C" fn sigint_handler(_sig: i32) {
+        RUNNING.store(false, Ordering::SeqCst);
+    }
+    unsafe {
+        signal(2 /* SIGINT */, sigint_handler);
+    }
+    Ok(())
 }

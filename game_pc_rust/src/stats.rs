@@ -2,7 +2,7 @@
 //!
 //! All fields are atomic so the capture, sender, and credit threads can update
 //! them lock-free. `print_stats_line` exchanges every counter to zero and
-//! prints a single-line status (same format as the C++ streamer).
+//! prints a single-line status.
 
 use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
@@ -72,7 +72,7 @@ impl Default for StreamStats {
 // ---------------------------------------------------------------------------
 
 /// Exchange all counters to zero, compute rates and averages, and print a
-/// single-line status to stdout (same format as the C++ streamer).
+/// single-line status to stdout.
 ///
 /// Returns the new `stats_start` instant to use for the next interval.
 pub fn print_stats_line(

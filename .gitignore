@@ -64,3 +64,6 @@ inference_pc/build_stable/
 # ── Parity test outputs ──
 /bench/parity/parity_test
 /bench/parity/cuda_*.txt
+
+# ── game_pc_rust cargo output ──
+game_pc_rust/target/

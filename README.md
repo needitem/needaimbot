@@ -20,10 +20,10 @@ UDP 전송만 담당하는 **듀얼 PC 아키텍처**.
 
 ```
 .
-├── game_pc/              # Windows 화면 캡처 + UDP 전송
-│   ├── CMakeLists.txt
+├── game_pc_rust/         # Windows 화면 캡처 + UDP 전송 (Rust)
+│   ├── Cargo.toml
 │   ├── config.ini
-│   └── src/main.cpp
+│   └── src/
 ├── inference_pc/         # TensorRT 추론 + 마우스 제어
 │   ├── build.sh          # 빌드 스크립트 (Linux/Jetson)
 │   ├── CMakeLists.txt
@@ -61,13 +61,14 @@ make -j$(nproc)
 
 ### Game PC (Windows)
 
-요구사항: Visual Studio 2022 (C++ Desktop Development), CMake 3.20+
+요구사항: Rust (stable, MSVC 툴체인)
 
 ```bash
-cd game_pc
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
+cd game_pc_rust
+cargo build --release
 ```
+
+빌드 결과는 `target/release/game_pc_streamer.exe`이며, 같은 폴더에 `config.ini`를 두고 실행합니다.
 
 ## 실행
 
@@ -80,14 +81,14 @@ Inference PC에서:
 이 스크립트는 Jetson GPU/CPU 클럭을 최대로 고정한 뒤 추론 바이너리를 실행하고,
 종료 시(Ctrl-C) 클럭을 자동 복원합니다.
 
-Game PC에서는 빌드된 `game_pc.exe`를 관리자 권한으로 실행합니다.
+Game PC에서는 빌드된 `game_pc_streamer.exe`를 관리자 권한으로 실행합니다.
 
 ## 설정
 
 - **기본 설정**: `inference_pc/simple_config.default.json`을 복사하여 수정
 - **설정 항목 레퍼런스**: `inference_pc/CONFIG_REFERENCE.md`
 - **프리셋**: `inference_pc/presets/` 디렉터리
-- **Game PC 네트워크**: `game_pc/config.ini`
+- **Game PC 네트워크**: `game_pc_rust/config.ini`
 
 ## 도구 (tools/)
 

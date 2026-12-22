@@ -1,8 +1,9 @@
 //! UDP packet structures and send/receive logic.
 //!
 //! All wire-format structs are `#[repr(C, packed)]` and byte-identical to the
-//! C++ originals so the Jetson inference PC can decode them without changes.
+//! structs in inference_pc/needaimbot/capture/udp_capture.h, which decodes them.
 
+use std::io::IoSlice;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -160,8 +161,10 @@ pub struct FrameSendResult {
 
 /// Fragment and send one frame over UDP.
 ///
-/// Each chunk is prepended with a [`UDPPacketHeaderV2`] and sent as a single
-/// datagram via `send_to`.  Returns immediately if the socket would block.
+/// Uses scatter-gather (`send_to_vectored`, backed by `WSASendTo` on Windows
+/// and `sendmsg` on Unix) so each chunk is sent straight from `&header` +
+/// `&data[offset..offset + payload_size]` with zero heap allocation and zero
+/// payload copy. Returns immediately if the socket would block.
 #[allow(clippy::too_many_arguments)]
 pub fn send_frame_udp(
     socket: &Socket,
@@ -188,10 +191,7 @@ pub fn send_frame_udp(
     result.total_packets = total_packets as u16;
 
     let dest_sa: socket2::SockAddr = (*dest).into();
-
-    // Pre-allocate a send buffer large enough for the largest datagram.
     let header_size = std::mem::size_of::<UDPPacketHeaderV2>();
-    let mut send_buf = vec![0u8; header_size + max_payload];
 
     for i in 0..total_packets {
         let offset = i * max_payload;
@@ -216,13 +216,13 @@ pub fn send_frame_udp(
             capture_unix_micros,
         };
 
-        // Build datagram: header bytes + payload bytes
-        send_buf[..header_size].copy_from_slice(as_bytes(&header));
-        send_buf[header_size..header_size + payload_size]
-            .copy_from_slice(&data[offset..offset + payload_size]);
+        let bufs = [
+            IoSlice::new(as_bytes(&header)),
+            IoSlice::new(&data[offset..offset + payload_size]),
+        ];
 
         let total_len = header_size + payload_size;
-        match socket.send_to(&send_buf[..total_len], &dest_sa) {
+        match socket.send_to_vectored(&bufs, &dest_sa) {
             Ok(sent) => {
                 if sent != total_len {
                     return result; // partial send
@@ -238,6 +238,31 @@ pub fn send_frame_udp(
 
     result.sent = true;
     result
+}
+
+/// Wait up to `timeout_ms` for the non-blocking UDP socket to become readable,
+/// waking immediately when a credit or clock-sync ping arrives instead of
+/// sleeping a fixed 1ms polling interval.
+#[cfg(target_os = "windows")]
+pub fn wait_socket_readable(socket: &Socket, timeout_ms: u32) {
+    use std::os::windows::io::AsRawSocket;
+    use windows::Win32::Networking::WinSock::{select, FD_SET, SOCKET, TIMEVAL};
+
+    let mut read_set = FD_SET::default();
+    read_set.fd_count = 1;
+    read_set.fd_array[0] = SOCKET(socket.as_raw_socket() as usize);
+    let timeout = TIMEVAL {
+        tv_sec: (timeout_ms / 1000) as i32,
+        tv_usec: ((timeout_ms % 1000) * 1000) as i32,
+    };
+    unsafe {
+        let _ = select(0, Some(&mut read_set), None, None, Some(&timeout));
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn wait_socket_readable(_socket: &Socket, timeout_ms: u32) {
+    std::thread::sleep(std::time::Duration::from_millis(timeout_ms as u64));
 }
 
 // ---------------------------------------------------------------------------

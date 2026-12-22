@@ -2,16 +2,16 @@
 //!
 //! [`LatestFrameSlot`] holds a single latest-frame buffer protected by a mutex
 //! and a condvar. The capture thread overwrites the slot with each new DDA grab;
-//! the sender thread wakes up, swaps the BGRA data out, and transmits it over
+//! the sender thread wakes up, swaps the RGB data out, and transmits it over
 //! UDP. Only the most recent frame is ever retained -- old frames cannot queue
 //! behind inference.
 
 use std::sync::{Condvar, Mutex};
 
-/// Raw BGRA frame data plus metadata written by the capture loop.
+/// Raw RGB frame data plus metadata written by the capture loop.
 pub struct FrameData {
-    /// BGRA pixel data (4 bytes per pixel, row-major).
-    pub bgra: Vec<u8>,
+    /// RGB pixel data (3 bytes per pixel, row-major).
+    pub rgb: Vec<u8>,
     /// Monotonically increasing sequence number (bumped on each post).
     pub sequence: u64,
     /// Wall-clock capture timestamp in microseconds since the UNIX epoch,
@@ -30,7 +30,7 @@ pub struct FrameData {
 impl Default for FrameData {
     fn default() -> Self {
         Self {
-            bgra: Vec::new(),
+            rgb: Vec::new(),
             sequence: 0,
             capture_unix_micros: 0,
             width: 0,
@@ -47,14 +47,14 @@ impl Default for FrameData {
 /// # Usage from the sender side
 ///
 /// ```ignore
-/// let mut local_bgra: Vec<u8> = Vec::new();
+/// let mut local_rgb: Vec<u8> = Vec::new();
 /// loop {
 ///     let mut data = slot.data.lock().unwrap();
 ///     // ... wait on slot.cv ...
-///     std::mem::swap(&mut local_bgra, &mut data.bgra);
+///     std::mem::swap(&mut local_rgb, &mut data.rgb);
 ///     data.has_frame = false;
 ///     drop(data);
-///     // send local_bgra over UDP
+///     // send local_rgb over UDP
 /// }
 /// ```
 pub struct LatestFrameSlot {
@@ -72,17 +72,17 @@ impl LatestFrameSlot {
 
     /// Post a new captured frame, replacing any unconsumed previous frame.
     ///
-    /// Takes ownership of the `bgra` vec; the caller should pass the buffer in
+    /// Takes ownership of the `rgb` vec; the caller should pass the buffer in
     /// and re-allocate or reuse a swapped-out buffer from the sender thread.
     pub fn post_frame(
         &self,
-        bgra: Vec<u8>,
+        rgb: Vec<u8>,
         width: u16,
         height: u16,
         capture_unix_micros: u64,
     ) {
         let mut data = self.data.lock().unwrap();
-        data.bgra = bgra;
+        data.rgb = rgb;
         data.width = width;
         data.height = height;
         data.capture_unix_micros = capture_unix_micros;

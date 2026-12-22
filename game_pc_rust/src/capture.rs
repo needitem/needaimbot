@@ -1,8 +1,8 @@
-//! DDA (Desktop Duplication API) screen capture with a 2-texture staging ring
-//! buffer for pipelined GPU->CPU readback.
+//! DDA (Desktop Duplication API) screen capture with immediate single-staging
+//! GPU->CPU readback for lowest end-to-end visual latency.
 //!
-//! This is a Rust port of the `SimpleCapture` class and
-//! `enumerateCaptureOutputs()` from the C++ `game_pc/src/main.cpp`.
+//! Originally ported from the (since removed) C++ streamer's `SimpleCapture` class and
+//! `enumerateCaptureOutputs()`.
 
 use std::time::SystemTime;
 
@@ -13,6 +13,8 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::pixel::bgra_to_rgb;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -41,6 +43,10 @@ pub struct CaptureFrameResult {
     /// Wall-clock capture timestamp (microseconds since the UNIX epoch), stamped
     /// the instant `AcquireNextFrame` returns a new frame.
     pub capture_unix_micros: u64,
+    /// Monotonic instant when `AcquireNextFrame` returned this frame (before GPU
+    /// readback), used for frame pacing so readback latency does not shift the
+    /// next capture deadline past the following monitor present.
+    pub acquired_at: Option<std::time::Instant>,
     /// Microseconds spent blocked inside `AcquireNextFrame` (present wait).
     pub acquire_us: i64,
     /// Microseconds spent on GPU copy + Map + CPU memcpy (the pipelineable part).
@@ -54,6 +60,7 @@ impl Default for CaptureFrameResult {
             status: CaptureStatus::Failed,
             hr: 0,
             capture_unix_micros: 0,
+            acquired_at: None,
             acquire_us: 0,
             readback_us: 0,
         }
@@ -195,20 +202,15 @@ pub fn enumerate_capture_outputs() -> Vec<OutputInfo> {
 // SimpleCapture
 // ---------------------------------------------------------------------------
 
-/// DDA-based desktop capture with a 2-texture staging ring buffer.
+/// DDA-based desktop capture with immediate single-staging GPU readback.
 pub struct SimpleCapture {
     device: Option<ID3D11Device>,
     context: Option<ID3D11DeviceContext>,
     output: Option<IDXGIOutput>,
     duplication: Option<IDXGIOutputDuplication>,
 
-    /// Two staging textures for pipelined GPU readback.
-    staging: [Option<ID3D11Texture2D>; 2],
-    /// Current write target index (0 or 1).
-    staging_index: usize,
-    /// `true` after the first frame has been copied into a staging texture, so
-    /// the "previous" slot is now valid for mapping.
-    staging_ready: bool,
+    /// Single staging texture for immediate lowest-latency readback of frame N.
+    staging: Option<ID3D11Texture2D>,
     staging_width: i32,
     staging_height: i32,
 
@@ -223,9 +225,7 @@ impl SimpleCapture {
             context: None,
             output: None,
             duplication: None,
-            staging: [None, None],
-            staging_index: 0,
-            staging_ready: false,
+            staging: None,
             staging_width: 0,
             staging_height: 0,
             screen_width: 0,
@@ -306,15 +306,15 @@ impl SimpleCapture {
         true
     }
 
-    /// Capture a single BGRA frame (or a cropped sub-region) from the desktop.
+    /// Capture a single frame as RGB (or a cropped sub-region) from the desktop.
     ///
     /// The crop region `(x, y, w, h)` is in desktop pixels. `out_data` is
-    /// resized to `w * h * 4` bytes of BGRA data on success.
+    /// resized to `w * h * 3` bytes of RGB data on success (the desktop's BGRA is
+    /// converted while it is copied out of the staging texture).
     ///
-    /// The 2-texture staging ring pipelines GPU->CPU readback: the GPU copies
-    /// *this* frame into `staging[current]`, while the CPU maps `staging[prev]`
-    /// (whose GPU copy finished last frame) for the actual memcpy. On the first
-    /// frame the current slot is mapped directly (no pipelining yet).
+    /// Uses immediate single-staging readback of the current frame (no 2-frame
+    /// ring lag) so transmitted pixels match `capture_unix_micros` with minimal
+    /// screen-to-inference latency.
     pub fn capture_frame(
         &mut self,
         out_data: &mut Vec<u8>,
@@ -382,6 +382,7 @@ impl SimpleCapture {
         result.capture_unix_micros = now_unix_micros();
 
         let readback_start = std::time::Instant::now();
+        result.acquired_at = Some(readback_start);
         result.acquire_us = readback_start.duration_since(acq_start).as_micros() as i64;
 
         // Get the desktop texture from the DXGI resource.
@@ -401,8 +402,8 @@ impl SimpleCapture {
             }
         };
 
-        // ---- Create / recreate staging ring if dimensions changed ----
-        if self.staging[0].is_none() || self.staging_width != w || self.staging_height != h {
+        // ---- Create / recreate single staging texture if dimensions changed ----
+        if self.staging.is_none() || self.staging_width != w || self.staging_height != h {
             let staging_desc = D3D11_TEXTURE2D_DESC {
                 Width: w as u32,
                 Height: h as u32,
@@ -419,19 +420,18 @@ impl SimpleCapture {
                 MiscFlags: 0u32,
             };
 
-            let mut tex0: Option<ID3D11Texture2D> = None;
-            let mut tex1: Option<ID3D11Texture2D> = None;
-            let _ = unsafe { device.CreateTexture2D(&staging_desc, None, Some(&mut tex0)) };
-            let _ = unsafe { device.CreateTexture2D(&staging_desc, None, Some(&mut tex1)) };
-            self.staging[0] = tex0;
-            self.staging[1] = tex1;
+            let mut tex: Option<ID3D11Texture2D> = None;
+            if let Err(e) = unsafe { device.CreateTexture2D(&staging_desc, None, Some(&mut tex)) } {
+                let _ = unsafe { duplication.ReleaseFrame() };
+                result.hr = e.code().0;
+                return result;
+            }
+            self.staging = tex;
             self.staging_width = w;
             self.staging_height = h;
-            self.staging_index = 0;
-            self.staging_ready = false;
         }
 
-        let cur_staging = match self.staging[self.staging_index].as_ref() {
+        let staging_tex = match self.staging.as_ref() {
             Some(s) => s,
             None => {
                 let _ = unsafe { duplication.ReleaseFrame() };
@@ -439,7 +439,7 @@ impl SimpleCapture {
             }
         };
 
-        // ---- GPU copy: desktop texture -> staging[current] ----
+        // ---- GPU copy & immediate readback of THIS frame ----
         let src_box = D3D11_BOX {
             left: x as u32,
             top: y as u32,
@@ -449,25 +449,11 @@ impl SimpleCapture {
             back: 1,
         };
         unsafe {
-            context.CopySubresourceRegion(cur_staging, 0, 0, 0, 0, &texture, 0, Some(&src_box));
+            context.CopySubresourceRegion(staging_tex, 0, 0, 0, 0, &texture, 0, Some(&src_box));
         }
 
-        // ---- Map the PREVIOUS staging texture (its copy finished last frame) ----
-        let map_index = if self.staging_ready {
-            1 - self.staging_index
-        } else {
-            self.staging_index
-        };
-        let map_staging = match self.staging[map_index].as_ref() {
-            Some(s) => s,
-            None => {
-                let _ = unsafe { duplication.ReleaseFrame() };
-                return result;
-            }
-        };
-
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        match unsafe { context.Map(map_staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) } {
+        match unsafe { context.Map(staging_tex, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) } {
             Ok(()) => {}
             Err(e) => {
                 let _ = unsafe { duplication.ReleaseFrame() };
@@ -476,38 +462,33 @@ impl SimpleCapture {
             }
         };
 
-        // ---- CPU copy: mapped staging -> out_data ----
-        let frame_bytes = (w as usize) * (h as usize) * 4;
-        out_data.resize(frame_bytes, 0);
+        // GPU copy from the desktop texture into `staging_tex` is now complete
+        // (`Map` synchronized on it), so release the DXGI desktop frame before
+        // the CPU copy to return the surface to DWM as early as possible.
+        drop(texture);
+        drop(resource);
+        let _ = unsafe { duplication.ReleaseFrame() };
 
-        unsafe {
-            let src = mapped.pData as *const u8;
-            let row_pitch = mapped.RowPitch as usize;
-            let row_bytes = (w as usize) * 4;
-
-            if row_pitch == row_bytes {
-                // Contiguous -- single memcpy.
-                std::ptr::copy_nonoverlapping(src, out_data.as_mut_ptr(), frame_bytes);
-            } else {
-                // Padded rows -- copy row by row.
-                let dst = out_data.as_mut_ptr();
-                for row in 0..h as usize {
-                    std::ptr::copy_nonoverlapping(
-                        src.add(row * row_pitch),
-                        dst.add(row * row_bytes),
-                        row_bytes,
-                    );
-                }
-            }
+        // ---- CPU copy: mapped staging (BGRA) -> out_data (RGB) ----
+        let src_row_bytes = (w as usize) * 4;
+        let dst_row_bytes = (w as usize) * 3;
+        let frame_bytes = dst_row_bytes * (h as usize);
+        if out_data.len() != frame_bytes {
+            out_data.resize(frame_bytes, 0);
         }
 
-        unsafe { context.Unmap(map_staging, 0) };
+        let row_pitch = mapped.RowPitch as usize;
+        let src = mapped.pData as *const u8;
+        for (row, dst_row) in out_data.chunks_exact_mut(dst_row_bytes).enumerate() {
+            // SAFETY: the mapped staging texture holds `h` rows of `row_pitch`
+            // bytes, each starting with `w` BGRA pixels, and stays mapped until
+            // the Unmap below.
+            let src_row =
+                unsafe { std::slice::from_raw_parts(src.add(row * row_pitch), src_row_bytes) };
+            bgra_to_rgb(src_row, dst_row);
+        }
 
-        // Flip the staging ring index for the next frame.
-        self.staging_index = 1 - self.staging_index;
-        self.staging_ready = true;
-
-        let _ = unsafe { duplication.ReleaseFrame() };
+        unsafe { context.Unmap(staging_tex, 0) };
 
         result.readback_us = readback_start.elapsed().as_micros() as i64;
         result.status = CaptureStatus::Captured;
