@@ -6,6 +6,8 @@ Produces a full layer map, architecture breakdown, parameter distribution,
 and detection head analysis.
 """
 
+import os
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import sys
 import onnx
 import numpy as np
@@ -735,6 +737,6 @@ def analyze_model(model_path, output_path=None):
 
 
 if __name__ == '__main__':
-    model_path = sys.argv[1] if len(sys.argv) > 1 else '/home/taeho/portfolio/inferencetool/engines/sunxds_0.7.8.onnx'
+    model_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(_REPO_ROOT, 'engines/sunxds_0.7.8.onnx')
     output_path = sys.argv[2] if len(sys.argv) > 2 else None
     analyze_model(model_path, output_path)

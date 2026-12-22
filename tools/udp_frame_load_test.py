@@ -2,7 +2,7 @@
 """UDP frame-pattern load tester for NeedAimBot's two-PC transport.
 
 Run the receiver on the inference PC and the sender on the game PC. The sender
-uses the same V3 packet header shape as the app (game_pc/src/main.cpp) and
+uses the same V3 packet header shape as the app (game_pc_rust/src/udp.rs) and
 fragments synthetic frames with the configured payload size, so packet rate and
 payload Mbps match the real stream without needing screen capture or TensorRT.
 """
@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass
 
 
-# v3 wire format (game_pc/src/main.cpp): v2 layout plus a trailing uint64
+# v3 wire format (game_pc_rust/src/udp.rs): v2 layout plus a trailing uint64
 # captureUnixMicros. Magic bumped so v2/v3 peers reject each other cleanly.
 UDP_PACKET_V3_MAGIC = 0x33415047  # "GPA3" little-endian
 UDP_PIXEL_FORMAT_RGB = 2

@@ -45,6 +45,7 @@ inference_pc/build*/bin/Release/*.log
 inference_pc/build*/bin/Release/simple_config.json.*
 inference_pc/debug/
 inference_pc/measure/
+inference_pc/datasets/
 
 # ── inference_pc calibration captures (raw session data) ──
 calib.csv

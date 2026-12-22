@@ -45,13 +45,17 @@ inline constexpr double kRateScaleMax = 2.00;   // ~72fps
 // Convert an AimConfig authored at one capture rate to the rate actually running.
 // r = T_actual / T_tuned.
 //
-// Rate-adaptive scaling for Hybrid-C: kp and max_step scale with the frame-rate
-// ratio r (measured / tuned). Alpha-beta filter gains (alpha, beta) are
-// dimensionless per-frame and already adapt via growing-memory startup, so they
-// stay fixed. geq (velocity feedforward) is in px/frame units and also stays.
+// Rate-adaptive scaling for PTOS+IMM: kp_lo, kp_hi, and max_step scale with
+// the frame-rate ratio r (T_actual / T_tuned).
+//
+// k_ff is NOT scaled. With u = kp*e + (1 - kp)*k_ff*v, the steady-state lag on a
+// moving target is v*(1 - k_ff)*(1 - kp)/kp beyond the k_ff = 1 case, at any frame
+// rate. Holding (1 - kp_lo)*k_ff constant turned 1.02 into 0.84 at 240 fps (lag)
+// and would push it to ~1.46 at 90 fps (overshoot).
 inline void rescaleAimConfigForRate(gpa::AimConfig& c, double r) {
     const float fr = static_cast<float>(r);
-    c.kp *= fr;
+    c.kp_lo *= fr;
+    c.kp_hi = std::min(1.05f, c.kp_hi * fr);
     c.max_step *= fr;
 }
 

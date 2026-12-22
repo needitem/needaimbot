@@ -79,14 +79,17 @@ public:
                                   uint32_t allowedClassMask, const AimConfig& aimConfig,
                                   float iouStickinessThreshold, float headYOffset, float bodyYOffset) const;
 
-    // Run inference with GPU callback - lowest latency option
+    // Run inference with GPU callback - lowest latency option.
+    // mappedDeviceData: optional pre-resolved device alias for pinnedData on
+    // unified-memory (Tegra) platforms, avoiding a per-frame cudaHostGetDevicePointer().
     bool runInferenceWithCallback(void* pinnedData, int width, int height,
                                   float confThreshold, int headClassId,
                                   uint32_t allowedClassMask,
                                   const AimConfig& aimConfig,
                                   float iouStickinessThreshold,
                                   float headYOffset, float bodyYOffset,
-                                  InferenceCallback callback, void* userData = nullptr);
+                                  InferenceCallback callback, void* userData = nullptr,
+                                  const void* mappedDeviceData = nullptr);
 
     int getCallbacksInFlight() const {
         return m_callbacksInFlight.load(std::memory_order_acquire);
@@ -370,7 +373,7 @@ private:
                               float confThreshold, int headClassId,
                               uint32_t allowedClassMask, const AimConfig& aimConfig,
                               float iouThreshold, float headYOffset, float bodyYOffset,
-                              int resultSlot);
+                              int resultSlot, const void* mappedDeviceData = nullptr);
 
     // Execute pipeline without H2D transfer (for CUDA Graph - H2D is done separately)
     bool executeFusedPipelinePostH2D(int width, int height,

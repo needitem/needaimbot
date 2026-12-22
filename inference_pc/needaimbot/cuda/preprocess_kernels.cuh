@@ -94,23 +94,29 @@ __global__ void preprocessKernel(
     const uint32_t w1 = *reinterpret_cast<const uint32_t*>(src + src_byte + 4);
     const uint32_t w2 = *reinterpret_cast<const uint32_t*>(src + src_byte + 8);
 
-    // R plane: pixels 0-3
-    dst[dst_base]     = (float)(w0 & 0xFFu) * scale_factor;
-    dst[dst_base + 1] = (float)((w0 >> 24) & 0xFFu) * scale_factor;
-    dst[dst_base + 2] = (float)((w1 >> 16) & 0xFFu) * scale_factor;
-    dst[dst_base + 3] = (float)((w2 >> 8) & 0xFFu) * scale_factor;
+    // R plane: pixels 0-3 (128-bit float4 store)
+    *reinterpret_cast<float4*>(dst + dst_base) = make_float4(
+        (float)(w0 & 0xFFu) * scale_factor,
+        (float)((w0 >> 24) & 0xFFu) * scale_factor,
+        (float)((w1 >> 16) & 0xFFu) * scale_factor,
+        (float)((w2 >> 8) & 0xFFu) * scale_factor
+    );
 
     // G plane: pixels 0-3
-    dst[dst_base + hw_size]     = (float)((w0 >> 8) & 0xFFu) * scale_factor;
-    dst[dst_base + hw_size + 1] = (float)(w1 & 0xFFu) * scale_factor;
-    dst[dst_base + hw_size + 2] = (float)((w1 >> 24) & 0xFFu) * scale_factor;
-    dst[dst_base + hw_size + 3] = (float)((w2 >> 16) & 0xFFu) * scale_factor;
+    *reinterpret_cast<float4*>(dst + dst_base + hw_size) = make_float4(
+        (float)((w0 >> 8) & 0xFFu) * scale_factor,
+        (float)(w1 & 0xFFu) * scale_factor,
+        (float)((w1 >> 24) & 0xFFu) * scale_factor,
+        (float)((w2 >> 16) & 0xFFu) * scale_factor
+    );
 
     // B plane: pixels 0-3
-    dst[dst_base + 2 * hw_size]     = (float)((w0 >> 16) & 0xFFu) * scale_factor;
-    dst[dst_base + 2 * hw_size + 1] = (float)((w1 >> 8) & 0xFFu) * scale_factor;
-    dst[dst_base + 2 * hw_size + 2] = (float)(w2 & 0xFFu) * scale_factor;
-    dst[dst_base + 2 * hw_size + 3] = (float)((w2 >> 24) & 0xFFu) * scale_factor;
+    *reinterpret_cast<float4*>(dst + dst_base + 2 * hw_size) = make_float4(
+        (float)((w0 >> 16) & 0xFFu) * scale_factor,
+        (float)((w1 >> 8) & 0xFFu) * scale_factor,
+        (float)(w2 & 0xFFu) * scale_factor,
+        (float)((w2 >> 24) & 0xFFu) * scale_factor
+    );
 }
 
 // BGRA Preprocessing Kernels (BGRA -> CHW normalized, alpha ignored)
@@ -188,113 +194,120 @@ __global__ void preprocessKernelBGRA(
     const uint32_t p2 = *reinterpret_cast<const uint32_t*>(src + src_byte + 8);
     const uint32_t p3 = *reinterpret_cast<const uint32_t*>(src + src_byte + 12);
 
-    // R plane (byte 2 of each BGRA pixel)
-    dst[dst_base]     = (float)((p0 >> 16) & 0xFFu) * scale_factor;
-    dst[dst_base + 1] = (float)((p1 >> 16) & 0xFFu) * scale_factor;
-    dst[dst_base + 2] = (float)((p2 >> 16) & 0xFFu) * scale_factor;
-    dst[dst_base + 3] = (float)((p3 >> 16) & 0xFFu) * scale_factor;
+    // R plane (byte 2 of each BGRA pixel, 128-bit float4 store)
+    *reinterpret_cast<float4*>(dst + dst_base) = make_float4(
+        (float)((p0 >> 16) & 0xFFu) * scale_factor,
+        (float)((p1 >> 16) & 0xFFu) * scale_factor,
+        (float)((p2 >> 16) & 0xFFu) * scale_factor,
+        (float)((p3 >> 16) & 0xFFu) * scale_factor
+    );
 
     // G plane (byte 1 of each BGRA pixel)
-    dst[dst_base + hw_size]     = (float)((p0 >> 8) & 0xFFu) * scale_factor;
-    dst[dst_base + hw_size + 1] = (float)((p1 >> 8) & 0xFFu) * scale_factor;
-    dst[dst_base + hw_size + 2] = (float)((p2 >> 8) & 0xFFu) * scale_factor;
-    dst[dst_base + hw_size + 3] = (float)((p3 >> 8) & 0xFFu) * scale_factor;
+    *reinterpret_cast<float4*>(dst + dst_base + hw_size) = make_float4(
+        (float)((p0 >> 8) & 0xFFu) * scale_factor,
+        (float)((p1 >> 8) & 0xFFu) * scale_factor,
+        (float)((p2 >> 8) & 0xFFu) * scale_factor,
+        (float)((p3 >> 8) & 0xFFu) * scale_factor
+    );
 
     // B plane (byte 0 of each BGRA pixel)
-    dst[dst_base + 2 * hw_size]     = (float)(p0 & 0xFFu) * scale_factor;
-    dst[dst_base + 2 * hw_size + 1] = (float)(p1 & 0xFFu) * scale_factor;
-    dst[dst_base + 2 * hw_size + 2] = (float)(p2 & 0xFFu) * scale_factor;
-    dst[dst_base + 2 * hw_size + 3] = (float)(p3 & 0xFFu) * scale_factor;
+    *reinterpret_cast<float4*>(dst + dst_base + 2 * hw_size) = make_float4(
+        (float)(p0 & 0xFFu) * scale_factor,
+        (float)(p1 & 0xFFu) * scale_factor,
+        (float)(p2 & 0xFFu) * scale_factor,
+        (float)(p3 & 0xFFu) * scale_factor
+    );
 }
 
-// Bilinear Resize + Preprocessing Kernels (fused for efficiency)
+// Bilinear Resize + Preprocessing Kernels (fused & vectorized)
 
-// Optimized bilinear interpolation - reads 4 pixels once for all 3 output channels
-__device__ __forceinline__ void bilinearSample(
-    const uint8_t* __restrict__ src,
-    int src_w, int src_h,
-    float src_x, float src_y,
+// Optimized bilinear interpolation for RGB given precomputed y0/y1 row pointers.
+__device__ __forceinline__ void bilinearSampleRow(
+    const uint8_t* __restrict__ row0,
+    const uint8_t* __restrict__ row1,
+    int src_w,
+    float src_x, float fy,
     float& r, float& g, float& b
 ) {
     src_x = fmaxf(0.0f, fminf(src_x, (float)(src_w - 1)));
-    src_y = fmaxf(0.0f, fminf(src_y, (float)(src_h - 1)));
+    const int x0 = (int)src_x;
+    const int x1 = min(x0 + 1, src_w - 1);
+    const float fx = src_x - (float)x0;
 
-    int x0 = (int)src_x;
-    int y0 = (int)src_y;
-    int x1 = min(x0 + 1, src_w - 1);
-    int y1 = min(y0 + 1, src_h - 1);
-
-    float fx = src_x - x0;
-    float fy = src_y - y0;
-
-    const uint8_t* p00 = src + (y0 * src_w + x0) * 3;
-    const uint8_t* p10 = src + (y0 * src_w + x1) * 3;
-    const uint8_t* p01 = src + (y1 * src_w + x0) * 3;
-    const uint8_t* p11 = src + (y1 * src_w + x1) * 3;
+    const uint8_t* p00 = row0 + x0 * 3;
+    const uint8_t* p10 = row0 + x1 * 3;
+    const uint8_t* p01 = row1 + x0 * 3;
+    const uint8_t* p11 = row1 + x1 * 3;
 
     // R channel
-    float r00 = p00[0], r10 = p10[0], r01 = p01[0], r11 = p11[0];
-    float r0 = r00 + fx * (r10 - r00);
-    float r1 = r01 + fx * (r11 - r01);
+    const float r00 = p00[0], r10 = p10[0], r01 = p01[0], r11 = p11[0];
+    const float r0 = r00 + fx * (r10 - r00);
+    const float r1 = r01 + fx * (r11 - r01);
     r = r0 + fy * (r1 - r0);
 
     // G channel
-    float g00 = p00[1], g10 = p10[1], g01 = p01[1], g11 = p11[1];
-    float g0 = g00 + fx * (g10 - g00);
-    float g1 = g01 + fx * (g11 - g01);
+    const float g00 = p00[1], g10 = p10[1], g01 = p01[1], g11 = p11[1];
+    const float g0 = g00 + fx * (g10 - g00);
+    const float g1 = g01 + fx * (g11 - g01);
     g = g0 + fy * (g1 - g0);
 
     // B channel
-    float b00 = p00[2], b10 = p10[2], b01 = p01[2], b11 = p11[2];
-    float b0 = b00 + fx * (b10 - b00);
-    float b1 = b01 + fx * (b11 - b01);
+    const float b00 = p00[2], b10 = p10[2], b01 = p01[2], b11 = p11[2];
+    const float b0 = b00 + fx * (b10 - b00);
+    const float b1 = b01 + fx * (b11 - b01);
     b = b0 + fy * (b1 - b0);
 }
 
-// Bilinear interpolation for BGRA input (4 bytes per pixel, [B G R A])
-__device__ __forceinline__ void bilinearSampleBGRA(
-    const uint8_t* __restrict__ src,
-    int src_w, int src_h,
-    float src_x, float src_y,
+// Bilinear interpolation for BGRA input (4 bytes/pixel, [B G R A]).
+// Uses 4 aligned 32-bit loads instead of 12 scalar byte loads (critical when
+// reading from Write-Combined mapped host memory on Tegra).
+__device__ __forceinline__ void bilinearSampleBGRARow(
+    const uint32_t* __restrict__ row0,
+    const uint32_t* __restrict__ row1,
+    int src_w,
+    float src_x, float fy,
     float& r, float& g, float& b
 ) {
     src_x = fmaxf(0.0f, fminf(src_x, (float)(src_w - 1)));
-    src_y = fmaxf(0.0f, fminf(src_y, (float)(src_h - 1)));
+    const int x0 = (int)src_x;
+    const int x1 = min(x0 + 1, src_w - 1);
+    const float fx = src_x - (float)x0;
 
-    int x0 = (int)src_x;
-    int y0 = (int)src_y;
-    int x1 = min(x0 + 1, src_w - 1);
-    int y1 = min(y0 + 1, src_h - 1);
-
-    float fx = src_x - x0;
-    float fy = src_y - y0;
-
-    // BGRA: 4 bytes per pixel [B, G, R, A]
-    const uint8_t* p00 = src + (y0 * src_w + x0) * 4;
-    const uint8_t* p10 = src + (y0 * src_w + x1) * 4;
-    const uint8_t* p01 = src + (y1 * src_w + x0) * 4;
-    const uint8_t* p11 = src + (y1 * src_w + x1) * 4;
+    const uint32_t p00 = row0[x0];
+    const uint32_t p10 = row0[x1];
+    const uint32_t p01 = row1[x0];
+    const uint32_t p11 = row1[x1];
 
     // R channel (byte 2)
-    float r00 = p00[2], r10 = p10[2], r01 = p01[2], r11 = p11[2];
-    float r0_ = r00 + fx * (r10 - r00);
-    float r1_ = r01 + fx * (r11 - r01);
+    const float r00 = (float)((p00 >> 16) & 0xFFu);
+    const float r10 = (float)((p10 >> 16) & 0xFFu);
+    const float r01 = (float)((p01 >> 16) & 0xFFu);
+    const float r11 = (float)((p11 >> 16) & 0xFFu);
+    const float r0_ = r00 + fx * (r10 - r00);
+    const float r1_ = r01 + fx * (r11 - r01);
     r = r0_ + fy * (r1_ - r0_);
 
     // G channel (byte 1)
-    float g00 = p00[1], g10 = p10[1], g01 = p01[1], g11 = p11[1];
-    float g0_ = g00 + fx * (g10 - g00);
-    float g1_ = g01 + fx * (g11 - g01);
+    const float g00 = (float)((p00 >> 8) & 0xFFu);
+    const float g10 = (float)((p10 >> 8) & 0xFFu);
+    const float g01 = (float)((p01 >> 8) & 0xFFu);
+    const float g11 = (float)((p11 >> 8) & 0xFFu);
+    const float g0_ = g00 + fx * (g10 - g00);
+    const float g1_ = g01 + fx * (g11 - g01);
     g = g0_ + fy * (g1_ - g0_);
 
     // B channel (byte 0)
-    float b00_ = p00[0], b10_ = p10[0], b01_ = p01[0], b11_ = p11[0];
-    float b0_ = b00_ + fx * (b10_ - b00_);
-    float b1_ = b01_ + fx * (b11_ - b01_);
+    const float b00_ = (float)(p00 & 0xFFu);
+    const float b10_ = (float)(p10 & 0xFFu);
+    const float b01_ = (float)(p01 & 0xFFu);
+    const float b11_ = (float)(p11 & 0xFFu);
+    const float b0_ = b00_ + fx * (b10_ - b00_);
+    const float b1_ = b01_ + fx * (b11_ - b01_);
     b = b0_ + fy * (b1_ - b0_);
 }
 
-// Bilinear resize + HWC->CHW + normalize -> FP16
+// Bilinear resize + HWC->CHW + normalize -> FP16 (2 pixels/thread -> __half2 stores)
+// Requires dst_w divisible by 2 (true for 160, 256, 320, 640).
 __global__ void resizePreprocessKernelFP16(
     const uint8_t* const* __restrict__ src_slot,
     __half* __restrict__ dst,
@@ -304,25 +317,30 @@ __global__ void resizePreprocessKernelFP16(
     float norm_factor
 ) {
     const uint8_t* __restrict__ src = *src_slot;
-    int dx = blockIdx.x * blockDim.x + threadIdx.x;
-    int dy = blockIdx.y * blockDim.y + threadIdx.y;
-    if (dx >= dst_w || dy >= dst_h) return;
+    const int dx2 = (blockIdx.x * blockDim.x + threadIdx.x) * 2;
+    const int dy = blockIdx.y * blockDim.y + threadIdx.y;
+    if (dx2 >= dst_w || dy >= dst_h) return;
 
-    float sx = dx * scale_x;
-    float sy = dy * scale_y;
+    const float sy = fmaxf(0.0f, fminf(dy * scale_y, (float)(src_h - 1)));
+    const int y0 = (int)sy;
+    const int y1 = min(y0 + 1, src_h - 1);
+    const float fy = sy - (float)y0;
 
-    int hw_size = dst_w * dst_h;
-    int dst_idx = dy * dst_w + dx;
+    const uint8_t* row0 = src + (y0 * src_w) * 3;
+    const uint8_t* row1 = src + (y1 * src_w) * 3;
 
-    float r, g, b;
-    bilinearSample(src, src_w, src_h, sx, sy, r, g, b);
+    float r0, g0, b0, r1, g1, b1;
+    bilinearSampleRow(row0, row1, src_w, dx2 * scale_x, fy, r0, g0, b0);
+    bilinearSampleRow(row0, row1, src_w, (dx2 + 1) * scale_x, fy, r1, g1, b1);
 
-    dst[dst_idx] = __float2half(r * norm_factor);
-    dst[dst_idx + hw_size] = __float2half(g * norm_factor);
-    dst[dst_idx + 2 * hw_size] = __float2half(b * norm_factor);
+    const int hw_size = dst_w * dst_h;
+    const int dst_idx = dy * dst_w + dx2;
+    *reinterpret_cast<__half2*>(dst + dst_idx)               = __halves2half2(__float2half(r0 * norm_factor), __float2half(r1 * norm_factor));
+    *reinterpret_cast<__half2*>(dst + dst_idx + hw_size)     = __halves2half2(__float2half(g0 * norm_factor), __float2half(g1 * norm_factor));
+    *reinterpret_cast<__half2*>(dst + dst_idx + 2 * hw_size) = __halves2half2(__float2half(b0 * norm_factor), __float2half(b1 * norm_factor));
 }
 
-// Bilinear resize + HWC->CHW + normalize -> FP32
+// Bilinear resize + HWC->CHW + normalize -> FP32 (2 pixels/thread -> float2 stores)
 __global__ void resizePreprocessKernel(
     const uint8_t* const* __restrict__ src_slot,
     float* __restrict__ dst,
@@ -332,25 +350,30 @@ __global__ void resizePreprocessKernel(
     float norm_factor
 ) {
     const uint8_t* __restrict__ src = *src_slot;
-    int dx = blockIdx.x * blockDim.x + threadIdx.x;
-    int dy = blockIdx.y * blockDim.y + threadIdx.y;
-    if (dx >= dst_w || dy >= dst_h) return;
+    const int dx2 = (blockIdx.x * blockDim.x + threadIdx.x) * 2;
+    const int dy = blockIdx.y * blockDim.y + threadIdx.y;
+    if (dx2 >= dst_w || dy >= dst_h) return;
 
-    float sx = dx * scale_x;
-    float sy = dy * scale_y;
+    const float sy = fmaxf(0.0f, fminf(dy * scale_y, (float)(src_h - 1)));
+    const int y0 = (int)sy;
+    const int y1 = min(y0 + 1, src_h - 1);
+    const float fy = sy - (float)y0;
 
-    int hw_size = dst_w * dst_h;
-    int dst_idx = dy * dst_w + dx;
+    const uint8_t* row0 = src + (y0 * src_w) * 3;
+    const uint8_t* row1 = src + (y1 * src_w) * 3;
 
-    float r, g, b;
-    bilinearSample(src, src_w, src_h, sx, sy, r, g, b);
+    float r0, g0, b0, r1, g1, b1;
+    bilinearSampleRow(row0, row1, src_w, dx2 * scale_x, fy, r0, g0, b0);
+    bilinearSampleRow(row0, row1, src_w, (dx2 + 1) * scale_x, fy, r1, g1, b1);
 
-    dst[dst_idx] = r * norm_factor;
-    dst[dst_idx + hw_size] = g * norm_factor;
-    dst[dst_idx + 2 * hw_size] = b * norm_factor;
+    const int hw_size = dst_w * dst_h;
+    const int dst_idx = dy * dst_w + dx2;
+    *reinterpret_cast<float2*>(dst + dst_idx)               = make_float2(r0 * norm_factor, r1 * norm_factor);
+    *reinterpret_cast<float2*>(dst + dst_idx + hw_size)     = make_float2(g0 * norm_factor, g1 * norm_factor);
+    *reinterpret_cast<float2*>(dst + dst_idx + 2 * hw_size) = make_float2(b0 * norm_factor, b1 * norm_factor);
 }
 
-// Bilinear resize + BGRA->CHW + normalize -> FP16
+// Bilinear resize + BGRA->CHW + normalize -> FP16 (2 pixels/thread, 32-bit loads + __half2 stores)
 __global__ void resizePreprocessKernelBGRA_FP16(
     const uint8_t* const* __restrict__ src_slot,
     __half* __restrict__ dst,
@@ -359,26 +382,31 @@ __global__ void resizePreprocessKernelBGRA_FP16(
     float scale_x, float scale_y,
     float norm_factor
 ) {
-    const uint8_t* __restrict__ src = *src_slot;
-    int dx = blockIdx.x * blockDim.x + threadIdx.x;
-    int dy = blockIdx.y * blockDim.y + threadIdx.y;
-    if (dx >= dst_w || dy >= dst_h) return;
+    const uint32_t* __restrict__ src32 = reinterpret_cast<const uint32_t*>(*src_slot);
+    const int dx2 = (blockIdx.x * blockDim.x + threadIdx.x) * 2;
+    const int dy = blockIdx.y * blockDim.y + threadIdx.y;
+    if (dx2 >= dst_w || dy >= dst_h) return;
 
-    float sx = dx * scale_x;
-    float sy = dy * scale_y;
+    const float sy = fmaxf(0.0f, fminf(dy * scale_y, (float)(src_h - 1)));
+    const int y0 = (int)sy;
+    const int y1 = min(y0 + 1, src_h - 1);
+    const float fy = sy - (float)y0;
 
-    int hw_size = dst_w * dst_h;
-    int dst_idx = dy * dst_w + dx;
+    const uint32_t* row0 = src32 + y0 * src_w;
+    const uint32_t* row1 = src32 + y1 * src_w;
 
-    float r, g, b;
-    bilinearSampleBGRA(src, src_w, src_h, sx, sy, r, g, b);
+    float r0, g0, b0, r1, g1, b1;
+    bilinearSampleBGRARow(row0, row1, src_w, dx2 * scale_x, fy, r0, g0, b0);
+    bilinearSampleBGRARow(row0, row1, src_w, (dx2 + 1) * scale_x, fy, r1, g1, b1);
 
-    dst[dst_idx] = __float2half(r * norm_factor);
-    dst[dst_idx + hw_size] = __float2half(g * norm_factor);
-    dst[dst_idx + 2 * hw_size] = __float2half(b * norm_factor);
+    const int hw_size = dst_w * dst_h;
+    const int dst_idx = dy * dst_w + dx2;
+    *reinterpret_cast<__half2*>(dst + dst_idx)               = __halves2half2(__float2half(r0 * norm_factor), __float2half(r1 * norm_factor));
+    *reinterpret_cast<__half2*>(dst + dst_idx + hw_size)     = __halves2half2(__float2half(g0 * norm_factor), __float2half(g1 * norm_factor));
+    *reinterpret_cast<__half2*>(dst + dst_idx + 2 * hw_size) = __halves2half2(__float2half(b0 * norm_factor), __float2half(b1 * norm_factor));
 }
 
-// Bilinear resize + BGRA->CHW + normalize -> FP32
+// Bilinear resize + BGRA->CHW + normalize -> FP32 (2 pixels/thread, 32-bit loads + float2 stores)
 __global__ void resizePreprocessKernelBGRA(
     const uint8_t* const* __restrict__ src_slot,
     float* __restrict__ dst,
@@ -387,23 +415,28 @@ __global__ void resizePreprocessKernelBGRA(
     float scale_x, float scale_y,
     float norm_factor
 ) {
-    const uint8_t* __restrict__ src = *src_slot;
-    int dx = blockIdx.x * blockDim.x + threadIdx.x;
-    int dy = blockIdx.y * blockDim.y + threadIdx.y;
-    if (dx >= dst_w || dy >= dst_h) return;
+    const uint32_t* __restrict__ src32 = reinterpret_cast<const uint32_t*>(*src_slot);
+    const int dx2 = (blockIdx.x * blockDim.x + threadIdx.x) * 2;
+    const int dy = blockIdx.y * blockDim.y + threadIdx.y;
+    if (dx2 >= dst_w || dy >= dst_h) return;
 
-    float sx = dx * scale_x;
-    float sy = dy * scale_y;
+    const float sy = fmaxf(0.0f, fminf(dy * scale_y, (float)(src_h - 1)));
+    const int y0 = (int)sy;
+    const int y1 = min(y0 + 1, src_h - 1);
+    const float fy = sy - (float)y0;
 
-    int hw_size = dst_w * dst_h;
-    int dst_idx = dy * dst_w + dx;
+    const uint32_t* row0 = src32 + y0 * src_w;
+    const uint32_t* row1 = src32 + y1 * src_w;
 
-    float r, g, b;
-    bilinearSampleBGRA(src, src_w, src_h, sx, sy, r, g, b);
+    float r0, g0, b0, r1, g1, b1;
+    bilinearSampleBGRARow(row0, row1, src_w, dx2 * scale_x, fy, r0, g0, b0);
+    bilinearSampleBGRARow(row0, row1, src_w, (dx2 + 1) * scale_x, fy, r1, g1, b1);
 
-    dst[dst_idx] = r * norm_factor;
-    dst[dst_idx + hw_size] = g * norm_factor;
-    dst[dst_idx + 2 * hw_size] = b * norm_factor;
+    const int hw_size = dst_w * dst_h;
+    const int dst_idx = dy * dst_w + dx2;
+    *reinterpret_cast<float2*>(dst + dst_idx)               = make_float2(r0 * norm_factor, r1 * norm_factor);
+    *reinterpret_cast<float2*>(dst + dst_idx + hw_size)     = make_float2(g0 * norm_factor, g1 * norm_factor);
+    *reinterpret_cast<float2*>(dst + dst_idx + 2 * hw_size) = make_float2(b0 * norm_factor, b1 * norm_factor);
 }
 
 // Preprocessing wrapper (handles RGB/BGRA resize/no-resize, FP16/FP32)
@@ -425,9 +458,10 @@ extern "C" cudaError_t cuda_preprocessing(
     bool need_resize = (src_width != target_width) || (src_height != target_height);
 
     if (need_resize) {
-        // Resize kernels: 1 thread per output pixel (unchanged)
+        // Vectorized resize kernels: 2 output pixels per thread (__half2 / float2 stores).
+        // target_width is always even for YOLO inputs (160/256/320/640).
         dim3 block(32, 8);
-        dim3 grid((target_width + block.x - 1) / block.x,
+        dim3 grid(((target_width / 2) + block.x - 1) / block.x,
                   (target_height + block.y - 1) / block.y);
 
         float scale_x = (float)(src_width - 1) / (float)(target_width - 1);

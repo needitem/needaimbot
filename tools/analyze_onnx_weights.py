@@ -5,13 +5,15 @@ Extracts detailed per-initializer statistics, anomaly detection,
 detection head analysis, and quantization readiness assessment.
 """
 
+import os
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import sys
 import os
 import numpy as np
 import onnx
 from onnx import numpy_helper
 
-MODEL_PATH = "/home/taeho/portfolio/inferencetool/engines/sunxds_0.7.8.onnx"
+MODEL_PATH = os.path.join(_REPO_ROOT, "engines/sunxds_0.7.8.onnx")
 OUTPUT_PATH = "/tmp/claude-1000/-home-taeho-portfolio-inferencetool/abbbed58-5fd7-45dd-9c2b-2250e48754d2/scratchpad/weight_statistics.txt"
 
 

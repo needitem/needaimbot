@@ -36,6 +36,7 @@ UDP 전송만 담당하는 **듀얼 PC 아키텍처**.
 ├── tools/                # 운영 도구 (측정, 네트워크 튜닝, 프리셋)
 ├── needaimbot.sh         # Inference PC 실행 스크립트 (Jetson 클럭 고정 포함)
 ├── needaimbot_stable.sh  # 안정 버전 실행 스크립트
+├── measure_sens.sh       # 인게임 마우스 감도 측정 스크립트
 └── CMakeLists.txt        # 루트 CMake (inference_pc 래퍼)
 ```
 
@@ -70,6 +71,9 @@ cargo build --release
 
 빌드 결과는 `target/release/game_pc_streamer.exe`이며, 같은 폴더에 `config.ini`를 두고 실행합니다.
 
+저장소의 `config.ini`에는 예시 주소가 들어 있습니다. 실행 전에 `InferenceIP`를 실제 Inference PC 주소로 바꾸세요.
+`PacketPayloadBytes=8900`은 두 PC와 중간 스위치가 모두 점보 프레임(MTU 9000)을 지원해야 합니다. 지원하지 않으면 1400으로 낮추세요.
+
 ## 실행
 
 Inference PC에서:
@@ -83,6 +87,40 @@ Inference PC에서:
 
 Game PC에서는 빌드된 `game_pc_streamer.exe`를 관리자 권한으로 실행합니다.
 
+## 마우스 감도 측정
+
+처음 설치했을 때, 그리고 인게임 감도·조준경 배율·시야각·해상도를 바꿨을 때 한 번 실행합니다.
+마우스 DPI는 상관없습니다. 이동 카운트를 직접 보내므로 DPI를 바꿔도 다시 잴 필요가 없습니다.
+다른 조준 설정은 화면 px 기준이라 감도가 바뀌어도 그대로 두면 됩니다.
+
+1. Game PC에서 `game_pc_streamer.exe`를 켭니다. `needaimbot.sh`는 꺼 둡니다.
+2. 게임에서 무늬가 있는 벽이나 풍경을 보고 가만히 섭니다. 표적은 필요 없습니다.
+3. Inference PC에서 실행합니다.
+
+   ```bash
+   ./measure_sens.sh
+   ```
+
+4. **엄지버튼(사이드 2번)** 을 약 10초 누르고 있으면 일반 감도를, **우클릭**을 약 10초 누르고 있으면 조준 감도를 잽니다. 순서는 상관없습니다.
+5. 둘 다 끝나면 자동으로 저장하고 종료합니다. `needaimbot.sh`를 켜면 새 값이 적용됩니다.
+
+측정 중에는 화면이 좌우로 조금씩 흔들립니다. 하나만 재려면 그 버튼만 누른 뒤 Ctrl-C를 누르세요. 잰 값만 저장됩니다.
+
+| 저장되는 값 | 쓰이는 때 |
+|---|---|
+| `aim_hip_px_per_count` | 엄지버튼만 눌렀을 때 (일반 감도) |
+| `aim_px_per_count` | 우클릭을 눌렀을 때 (조준 감도) |
+
+```bash
+./measure_sens.sh show               # 현재 값 확인
+./measure_sens.sh scale 2.0 1.5      # 감도를 2.0에서 1.5로 바꿨을 때 재지 않고 계산
+./measure_sens.sh scale 2.0 1.5 ads  # 조준 감도만 바꿨을 때 (일반 감도만이면 hip)
+```
+
+- 조준 감도는 잴 때 쓴 조준경 배율에만 맞습니다. 가장 자주 쓰는 조준경으로 재세요.
+- `preset.sh`로 프리셋을 적용하면 감도가 기본값으로 돌아갑니다. 적용한 뒤 다시 재세요.
+- `결과가 불안정함`이 나오면 무늬가 더 뚜렷한 곳을 보고, 재는 동안 마우스와 캐릭터를 움직이지 마세요.
+
 ## 설정
 
 - **기본 설정**: `inference_pc/simple_config.default.json`을 복사하여 수정
@@ -94,7 +132,7 @@ Game PC에서는 빌드된 `game_pc_streamer.exe`를 관리자 권한으로 실�
 
 | 파일 | 용도 |
 |---|---|
-| `measure.sh` | 캘리브레이션 데이터 수집 모드 전환 |
+| `sens.py` | 감도 측정 본체. `measure_sens.sh`가 실행한다 |
 | `preset.sh` | 프리셋 적용 및 프리셋 README 자동 생성 |
 | `gen_preset_readme.py` | 프리셋 문서 생성 |
 | `net_tune.sh` | 네트워크 튜닝 (sysctl 등) |

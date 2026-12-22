@@ -24,9 +24,9 @@ ROWS = [
     ("head_aim_point", lambda d: d["head_aim_point"]),
     ("body_aim_point", lambda d: d["body_aim_point"]),
 ]
-SHARED = ["aim_alpha", "aim_beta", "aim_kp", "aim_geq", "aim_db",
-          "aim_lead", "aim_max_step", "aim_w_biq",
-          "config_version"]
+SHARED = ["aim_kp_lo", "aim_kp_hi", "aim_r_acq", "aim_db", "aim_k_ff",
+          "aim_w_stat", "aim_r_meas", "aim_q_stat", "aim_q_cv", "aim_q_man",
+          "aim_max_step", "aim_vel_damp_r", "aim_px_per_count", "aim_hip_px_per_count", "aim_y_scale", "config_version"]
 
 
 def build(presets_dir):

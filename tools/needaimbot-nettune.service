@@ -10,7 +10,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/home/taeho/portfolio/inferencetool/tools/net_tune.sh boot-apply
+ExecStart=/home/taeho/portfolio/ai-ml/inferencetool/tools/net_tune.sh boot-apply
 # Never let a tuning failure block boot or take the link down permanently.
 TimeoutStartSec=90
 Restart=no

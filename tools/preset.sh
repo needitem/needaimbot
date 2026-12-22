@@ -121,7 +121,7 @@ PY
     python3 tools/gen_preset_readme.py --presets "$PRESETS" >/dev/null
     echo
     echo "  다음에 할 것:"
-    echo "    1) game_pc config.ini : CaptureWidth=$P / CaptureHeight=$P  (필수)"
+    echo "    1) game_pc_rust config.ini : CaptureWidth=$P / CaptureHeight=$P  (필수)"
     echo "    2) game_pc 스트리머 재시작"
     echo "    3) 앱 재시작 (config 는 시작 시에만 읽음)"
     ;;

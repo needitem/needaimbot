@@ -16,8 +16,11 @@
 ### 두 프리셋이 공유하는 값 (여기가 갈리면 `preset.sh show` 가 잡는다)
 
 ```
-  aim_alpha=0.11  aim_beta=0.003  aim_kp=0.412  aim_geq=0.453  aim_db=1.228
-  aim_lead=0.832  aim_max_step=26.5  aim_w_biq=0.067  config_version=6
+  aim_kp_lo=0.2768  aim_kp_hi=0.9046  aim_r_acq=5.1107  aim_db=1.2746
+  aim_k_ff=1.0545  aim_w_stat=1.0  aim_r_meas=17.8754  aim_q_stat=0.00011
+  aim_q_cv=0.00038  aim_q_man=6.8849  aim_max_step=24.632  aim_vel_damp_r=16.0
+  aim_px_per_count=1.0  aim_hip_px_per_count=0.0  aim_y_scale=1.0
+  config_version=6
 ```
 
 <!-- AUTO:END -->

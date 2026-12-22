@@ -27,6 +27,9 @@ public:
 
     // --- Infrastructure ---
     float aim_y_scale = 1.0f;
+    // px_per_count (table above) is the aim-down-sights sensitivity; this one is
+    // used when aiming without the right button. <= 0 = same as px_per_count.
+    float hip_px_per_count = 0.0f;
 
     static constexpr float kIouStickinessThreshold = 0.3f;
 
@@ -47,12 +50,34 @@ public:
     [[deprecated("use gpuConfig()")]]
     gpa::AimConfig thumbGpuConfig() const { return gpuConfig(); }
 
+    // Screen px per mouse count for the current button state.
+    float pxPerCount(bool ads) const {
+        return (ads || hip_px_per_count <= 0.0f) ? px_per_count : hip_px_per_count;
+    }
+
     void load(const nlohmann::json& j) {
         // get<type>() is what the implicit json -> arithmetic conversion
         // calls, so this matches the former per-field lines exactly.
 #define AIM_PARAM(name, type, def, key, desc) \
         if (j.contains(key)) name = j[key].get<type>();
 #include "aim_params.def"
+
+        // Divisor of every emitted move: a bad value would fling the mouse.
+        if (!(px_per_count >= 0.05f && px_per_count <= 20.0f)) {
+            std::cerr << "[Config] aim_px_per_count=" << px_per_count
+                      << " is outside 0.05..20; using 1.0" << std::endl;
+            px_per_count = 1.0f;
+        }
+
+        if (j.contains("aim_hip_px_per_count")) {
+            hip_px_per_count = j["aim_hip_px_per_count"].get<float>();
+            if (hip_px_per_count != 0.0f &&
+                !(hip_px_per_count >= 0.05f && hip_px_per_count <= 20.0f)) {
+                std::cerr << "[Config] aim_hip_px_per_count=" << hip_px_per_count
+                          << " is outside 0.05..20; using aim_px_per_count" << std::endl;
+                hip_px_per_count = 0.0f;
+            }
+        }
 
         if (j.contains("aim_y_scale")) {
             aim_y_scale = std::clamp(j["aim_y_scale"].get<float>(), 0.0f, 4.0f);
@@ -63,18 +88,26 @@ public:
 #define AIM_PARAM(name, type, def, key, desc) j[key] = name;
 #include "aim_params.def"
         j["aim_y_scale"] = aim_y_scale;
+        j["aim_hip_px_per_count"] = hip_px_per_count;
     }
 
     void print() const {
-        std::cout << "[Config] Hybrid-C: alpha=" << alpha
-                  << " beta=" << beta << " kp=" << kp
-                  << " geq=" << geq << " db=" << db << std::endl;
-        std::cout << "[Config] Lead: " << lead
-                  << " max_step: " << max_step
-                  << " growing_memory: " << growing_memory << std::endl;
-        std::cout << "[Config] Biquad: b1=" << biq_b1
-                  << " b2=" << biq_b2 << " a1=" << biq_a1
-                  << " a2=" << biq_a2 << " w=" << w_biq << std::endl;
+        std::cout << "[Config] PTOS+IMM: kp_lo=" << kp_lo
+                  << " kp_hi=" << kp_hi << " r_acq=" << r_acq
+                  << " db=" << db << " k_ff=" << k_ff
+                  << " w_stat=" << w_stat << std::endl;
+        std::cout << "[Config] IMM Q/R: R=" << r_meas
+                  << " q_stat=" << q_stat << " q_cv=" << q_cv
+                  << " q_man=" << q_man
+                  << " p_stay=(" << p_stay0 << "," << p_stay1 << "," << p_stay2 << ")"
+                  << std::endl;
+        std::cout << "[Config] DelayBank: j_lam=" << j_lam
+                  << " hyst=" << hyst << " lead=" << lead
+                  << " max_step=" << max_step
+                  << " reinit_gate=" << reinit_gate
+                  << " vel_damp_r=" << vel_damp_r
+                  << " px_per_count(ads/hip)=" << px_per_count << "/"
+                  << pxPerCount(false) << std::endl;
         std::cout << "[Config] Vertical assist scale: " << aim_y_scale << std::endl;
     }
 };

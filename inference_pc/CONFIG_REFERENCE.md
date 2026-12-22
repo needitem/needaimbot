@@ -12,7 +12,7 @@
 > **`aim_softness_x` 17.2→8.6 + 게이트 29.58/44.5→14.79/22.25** 가 스트레이프 X 오차 −20~−26%,
 > 체류율 26.6→33.2% / 22.9→35.3%, 이탈률 −3~4pt 였다(오버슛 0→0.8px, 한계 1.5 안). y=0.7 로 교란을
 > 걷어낸 조건에서는 총오차 −11.4% / −19.4% 로 8.3% 바닥을 넘는다. `aim_softness_y` 는 2배 유지.
-> **`aim_y_scale` 0.1 은 안티치트용 의도적 선택**(수직은 사람 손처럼, 좌우만 맞춘다) — 배포·프리셋·기본값 전부 0.1.
+> **`aim_y_scale` 기본값은 1.0** (2026-12-22, 배포·프리셋·기본값 전부). 0.1은 특수한 경우에만 쓰는 값이고, 튜닝은 1.0 기준으로 한다.
 > 단, 실험·튜닝은 y_scale 을 최적(≈0.7)으로 고정하고 돌린 뒤 X 축 결론만 가져온다 — 0.1 로 두고 재면
 > 수직이 정수 emit 에 막혀(2px 첫 출력까지 750ms) 다른 변수의 효과가 전부 가려진다(143 vs 244 결론이 뒤집혔던 원인).
 > 기본값(`simple_config.default.json`)은 이제 실행 중인 160 프로필과 같다. 재현: scratchpad `ctrl_research2/run_xonly.py`.
@@ -30,7 +30,7 @@
 > 같이 드러난 것: 백색 노이즈는 sim 이 **5배 과대**(실측 X 1.69 / Y 1.13 vs 8.1/5.9),
 > 드리프트는 **5배 과소**(6.99/5.91 vs 1.2), 결측률은 **7배 과소**(10.6% vs 1.5%).
 > 다만 이 셋은 aim OFF·정지 표적·단일 거리의 값이라 aim ON 수집 전에는 sim 에 넣지 않는다.
-> 재현: `tools/measure.sh deadtime` → `bench/deadtime_fit.py` + `bench/calibrate.py`.
+> 재현: `calibration_log_enabled=true`, `calibration_step_px=12`로 기록 → `bench/deadtime_fit.py` + `bench/calibrate.py`.
 
 > **2026-08-07 정정 — 그 환산이 246fps 를 가정했는데 실측은 206fps 였다.** 프레임간격의
 > **중앙값**(4.38ms → 229fps)을 레이트로 읽은 게 원인이다. 중앙값은 긴 꼬리를 무시하므로
@@ -162,6 +162,10 @@ head는 이득이 **없다**(k=0.601이 이미 중심 0.5 근처라 실측 +1%) 
 | `inflight_comp` | 1.0 | **데드타임 보정(Smith predictor).** 검출은 `inflight_deadtime_frames`만큼 낡았으므로, 그 사이 내보낸 이동은 아직 측정에 안 나타난다. 그걸 빼지 않으면 **같은 오차에 두 번 반응**해 오버슈트·링잉이 난다. 0=끔(레거시), 1=완전 보정. 실측: 스텝 오버슈트 12.7px→0.4px, 정착 7→4프레임. 이상하면 0으로 즉시 되돌릴 수 있다. |
 | `inflight_deadtime_frames` | 2.85 | 보정에 쓸 emit→visible 지연(프레임). **정수가 아니어도 된다(float)** — 실제 지연이 정수 프레임일 이유가 없어서 반올림하면 과소/과대보정이 된다. 소수부는 그 이전 프레임 emit에 가중된다. `1.0`은 옛 정수 동작과 완전히 동일. **리그 실측값을 넣을 것** — `bench/deadtime_fit.py`(`calibration_step_px>0`; 소수 프레임까지). 과대 추정하면 과보정되어 진동한다. |
 | `aim_max_step` | 19.56 | 프레임당 최대 이동(px). 급격한 튐 방지 상한. 0=무제한. 저신뢰 검출(conf~0.2)이 만드는 간헐적 수직 튐의 **크기 상한** 역할 — 낮출수록 튐이 잘리지만(30→23px, 15→15px) 큰 보정이 굼떠진다. 정상 추적 이동량은 수 px라 25에서도 클리핑되지 않는다. |
+| `aim_vel_damp_r` | 16.0 | 검출 위치가 한 프레임에 이만큼(모델 입력 px) 튀면 속도 추정 게인을 절반으로 줄인다. 박스 튐이나 큰 이동을 속도로 착각해 생기는 오버슈트를 막는다. 0=끔 |
+| `aim_px_per_count` | 1.0 | **정조준(우클릭) 감도.** 마우스 1카운트에 화면이 움직이는 px. 인게임 감도·조준 배율·시야각·해상도에 따라 달라진다(마우스 DPI와는 무관). 감도를 바꾸면 이 값과 아래 값만 고치면 된다(`measure_sens.sh`). 나머지 조준 값은 화면 px 기준이라 그대로 둔다. 0.05~20 밖이면 1.0으로 동작 |
+| `aim_hip_px_per_count` | 0.0 | **비조준 감도.** 우클릭 없이 사이드 버튼으로만 조준할 때 쓴다. 0이면 `aim_px_per_count`를 같이 쓴다 |
+| `aim_lead` | 0.0 | 지연 가설에 더할 예측 프레임 수. 지금 보낸 이동은 `지연+1`프레임 뒤에 보이므로 1.0이면 이동 표적의 한 프레임 뒤처짐이 사라진다. `aim_px_per_count`가 맞지 않으면 오버슈트가 커지니 감도부터 맞출 것 |
 
 ## LEAD (ego-corrected velocity feedforward)
 비례(P) 제어는 이동 표적에 대해 **구조적 정상상태 램프 랙**을 남긴다(게인으로 못 없앰). 이 항이 그걸 상쇄한다. 과거 ff는 화면좌표 속도가 에고모션에 오염돼 실패했지만, in-flight 링이 우리가 내보낸 이동을 정확히 알고 있으므로 `dT = d_raw + ring[ff_ego_lag]`로 **표적의 진짜 화면 속도**를 복원할 수 있다(그때는 링이 없었다).
@@ -258,7 +262,7 @@ sim(4블록×60): 같은 게인에서 **스텝 오버슈트 -34%**, 획득40 -1.
 평상시엔 대부분 off. **로그 스위치는 둘로 갈라져 있다** — 서로 다른 질문에 답하기 때문이다.
 `perf_stats_enabled`는 *우리 파이프라인 어디서 시간을 쓰나*, `calibration_log_enabled`는
 *검출기가 뭘 봤고 우리가 뭘 내보냈나*. 프레임 타임스탬프는 calib CSV 에 있으므로 **실측
-fps 는 calib 만 켜도 나온다** — 플레이 검증이 perf 를 안 켜는 이유다(`tools/measure.sh play`).
+fps 는 calib 만 켜도 나온다** — 플레이 검증이 perf 를 안 켜는 이유다(`calibration_log_enabled=true`).
 v3 까지는 `perf_stats_enabled` 하나가 둘 다 켰다. 측정할 땐 늘 둘 다 필요해서 구분할
 이유가 없었을 뿐이다.
 | 키 | 기본 | 의미 |
@@ -271,8 +275,8 @@ v3 까지는 `perf_stats_enabled` 하나가 둘 다 켰다. 측정할 땐 늘 �
 | `perf_log_truncate_on_start` | false | 시작 시 로그 비우기. |
 | `stage_timing_enabled` | false | 파이프라인 단계별 세부 타이밍. |
 | `force_aim_on` | false | **벤치마크 전용.** 조준키 없이 항상 조준 활성(측정용). 실사용 금지. |
-| `calibration_log_path` | calib.csv | 캘리브레이션 CSV 경로(**어디에 쓸지**만 결정, 켜는 건 `calibration_log_enabled`). **상대 경로는 앱의 작업 디렉터리 기준**이고 `needaimbot.sh`가 거기를 `inference_pc/`로 옮긴다 — 바이너리 옆이 아니다. `tools/measure.sh`는 절대 경로를 넣는다. `bench/calibrate.py`로 분석. |
-| `calibration_step_px` | 0 | >0이면 스텝응답 dead-time 측정용 마우스 펄스 주입(±px). 조준 OFF·정지 타겟에서만. 0=끔. |
+| `calibration_log_path` | calib.csv | 캘리브레이션 CSV 경로(**어디에 쓸지**만 결정, 켜는 건 `calibration_log_enabled`). **상대 경로는 앱의 작업 디렉터리 기준**이고 `needaimbot.sh`가 거기를 `inference_pc/`로 옮긴다 — 바이너리 옆이 아니다. 절대 경로를 권장한다. `bench/calibrate.py`로 분석. |
+| `calibration_step_px` | 0 | >0이면 스텝응답 dead-time 측정용 마우스 펄스 주입(±카운트). 조준 OFF·정지 표적에서만. 0=끔. 감도는 이 키와 무관하게 `measure_sens.sh`로 잰다. |
 | `calibration_step_period_ms` | 250 | 스텝 주입 주기(ms). |
 
 ## 엔진 변경 검증 절차 (Engine Change Validation)
@@ -309,7 +313,7 @@ v3 까지는 `perf_stats_enabled` 하나가 둘 다 켰다. 측정할 땐 늘 �
 **엔진(또는 크롭·해상도·TensorRT 프로파일)을 바꿀 때마다 다음을 순서대로:**
 
 1. `perf_stats_enabled` 로 capture→callback E2E 히스토그램(p50/p95/p99)을 받는다 = 새 `L_capture→emit`.
-2. `tools/measure.sh deadtime` → `bench/deadtime_fit.py` 로 emit→visible 을 새 엔진에서 다시 잰다.
+2. `calibration_log_enabled=true`, `calibration_step_px=12`로 기록 → `bench/deadtime_fit.py` 로 emit→visible 을 새 엔진에서 다시 잰다.
    분할별(7개) 표준편차도 본다 — 평균이 같아도 꼬리가 길면 컨트롤러엔 더 나쁘다.
 3. 물리 창 = 측정값(이미 age 포함) − T/2(측정 시) + T/2(운용 시). 이걸 `inflight_deadtime_ms + T/2` 와 비교해
    **여유 ≥ +1ms** 를 확인한다. 부족하면 `inflight_deadtime_ms` 를 올린다.

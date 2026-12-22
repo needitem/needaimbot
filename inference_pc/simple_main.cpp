@@ -36,6 +36,7 @@
 #include "needaimbot/app/runtime_diagnostics.hpp"
 #include "needaimbot/app/frame_rate_estimator.hpp"
 #include "needaimbot/app/stats_reporter.hpp"
+#include "needaimbot/app/aim_frame_collector.hpp"
 #include "needaimbot/capture/debug_frame_dump.hpp"
 
 // Forward declaration
@@ -65,6 +66,9 @@ struct CallbackContext {
     // Calibration logger (nullptr = off). Not owned; lives in main().
     CalibLogger* calib = nullptr;
 
+    // Optional aim-active frame collector (nullptr = off). Not owned; lives in main().
+    AimFrameCollector* aimCollector = nullptr;
+
     void initFromConfig(const Config& cfg) {
         forceAimOn = cfg.forceAimOn;
         perfStatsEnabled = cfg.perfStatsEnabled;
@@ -74,6 +78,12 @@ struct CallbackContext {
 struct CallbackTicket {
     CallbackContext* ctx = nullptr;
     int bufferIndex = -1;
+    const void* pinnedRgbData = nullptr;
+    unsigned int width = 0;
+    unsigned int height = 0;
+    uint8_t bytesPerPixel = 4;
+    uint8_t pixelFormat = UDP_PIXEL_FORMAT_BGRA;
+    bool aimingAtSubmit = false;
     Clock::time_point submitTime{};
     uint64_t captureUnixMicros = 0;  // game-PC capture wall time, for E2E latency
     std::atomic<bool> busy{false};
@@ -130,6 +140,10 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
                 ctx->udpCapture->ReleaseFrame(completedBuffer);
             }
             ticket->bufferIndex = -1;
+            ticket->pinnedRgbData = nullptr;
+            ticket->width = 0;
+            ticket->height = 0;
+            ticket->aimingAtSubmit = false;
             ticket->submitTime = Clock::time_point{};
             ticket->captureUnixMicros = 0;
             ticket->busy.store(false, std::memory_order_release);
@@ -174,14 +188,25 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
             g_injectCumX.load(std::memory_order_relaxed)});
     }
 
-    if (!emitMove || !result.hasTarget) {
-        return;  // ticketReleaser hands the frame buffer back
+    if (emitMove && result.hasTarget) {
+        // Inference is done - hand the result off to the controller, which
+        // decides how to turn it into physical mouse motion. (The static shoot-
+        // offset aim-shift lives in the GPU controller's error term, not here.)
+        ctx->controller->submitAimMovement(result.movement.dx, result.movement.dy);
     }
 
-    // Inference is done - hand the result off to the controller, which
-    // decides how to turn it into physical mouse motion. (The static shoot-
-    // offset aim-shift lives in the GPU controller's error term, not here.)
-    ctx->controller->submitAimMovement(result.movement.dx, result.movement.dy);
+    // Optional aim-active frame collection: runs strictly AFTER submitAimMovement()
+    // so zero latency is added to mouse actuation. Uses aimingAtSubmit (not emitMove)
+    // because GPU postprocess resets outputEnabled=0 when hasTarget==0; gating on
+    // aimingAtSubmit ensures pure missed-detection frames are captured too.
+    if (ticket->aimingAtSubmit && ctx->aimCollector && ticket->bufferIndex >= 0) {
+        if (ctx->aimCollector->tryHandOff(ticket->bufferIndex, ticket->pinnedRgbData,
+                                          ticket->width, ticket->height,
+                                          ticket->bytesPerPixel, ticket->pixelFormat,
+                                          result)) {
+            ticket->bufferIndex = -1;  // AimFrameCollector now owns ReleaseFrame()
+        }
+    }
 }
 
 int main(int argc, char* argv[]) {
@@ -228,6 +253,10 @@ int main(int argc, char* argv[]) {
 
     if (runtimeOptions.collectCalib) {
         return runCollectCalib(cfg, runtimeOptions);
+    }
+
+    if (!runtimeOptions.measureSensPath.empty()) {
+        return runMeasureSens(cfg, runtimeOptions.measureSensPath);
     }
 
     const std::string requestedEnginePath = cfg.enginePath;
@@ -301,7 +330,7 @@ int main(int argc, char* argv[]) {
     }
 
     // 2. Initialize Makcu connection
-    MakcuConnection makcu(cfg.makcuPort, cfg.makcuBaudrate);
+    MakcuConnection makcu(cfg.makcuPort, cfg.makcuBaudrate, cfg.realtimeThreadsEnabled);
     if (!makcu.isOpen()) {
         std::cerr << "[Simple] Failed to open Makcu at " << cfg.makcuPort
                   << " (baudrate: " << cfg.makcuBaudrate << ")" << std::endl;
@@ -370,7 +399,7 @@ int main(int argc, char* argv[]) {
     // trace without the pipeline timing, and measurement wants both.
     // Writes to calibration_log_path, or "calib.csv" if unset. A relative path
     // resolves against the working directory, which needaimbot.sh sets to inference_pc/
-    // - NOT the binary's directory. Prefer absolute (tools/measure.sh writes one) so
+    // - NOT the binary's directory. Prefer an absolute path so
     // the file does not land somewhere the analysis step is not looking.
     std::unique_ptr<CalibLogger> calibLogger;
     if (cfg.calibrationLogEnabled) {
@@ -379,6 +408,27 @@ int main(int argc, char* argv[]) {
         calibLogger = std::make_unique<CalibLogger>(calibPath);
         callbackCtx.calib = calibLogger.get();
         std::cout << "[Calib] logging detections to " << calibPath << std::endl;
+    }
+
+    // Optional aim-active frame collector (--collect-aim). Declared after
+    // udpCapture so its destructor also stops before pinned buffers are freed.
+    AimFrameCollector aimCollector;
+    if (runtimeOptions.collectAim) {
+        std::filesystem::path collectDir;
+        if (runtimeOptions.hasCollectAimDir) {
+            collectDir = runtimeOptions.collectAimDir;
+        } else if (repoRoot) {
+            collectDir = *repoRoot / "inference_pc" / "datasets" / "aim_frames";
+        } else {
+            collectDir = configPath.parent_path() / "datasets" / "aim_frames";
+        }
+        collectDir = engine_locator::safeAbsolute(collectDir).lexically_normal();
+        if (aimCollector.start(collectDir, &udpCapture,
+                               inference.inputWidth(), inference.inputHeight(),
+                               runtimeOptions.collectAimMaxFrames,
+                               runtimeOptions.collectAimIntervalMs)) {
+            callbackCtx.aimCollector = &aimCollector;
+        }
     }
     constexpr size_t kCallbackTicketCount = 4;
     std::array<CallbackTicket, kCallbackTicketCount> callbackTickets{};
@@ -635,6 +685,7 @@ int main(int argc, char* argv[]) {
         } creditOnExit{requestFrameCredits};
 
         void* pinnedRgbData = nullptr;
+        void* pinnedDeviceData = nullptr;
         unsigned int width = 0, height = 0;
         uint64_t acquiredFrameId = 0;
         int bufferIndex = -1;
@@ -649,7 +700,7 @@ int main(int argc, char* argv[]) {
         // Non-blocking - see the function comment above.
         const bool gotFrame = udpCapture.AcquireFramePinned(
             &pinnedRgbData, &width, &height, &acquiredFrameId, &bufferIndex, /*timeoutMs=*/0,
-            &bytesPerPixel, &pixelFormat, &acquiredCaptureUnixMicros);
+            &bytesPerPixel, &pixelFormat, &acquiredCaptureUnixMicros, &pinnedDeviceData);
         if (cfg.perfStatsEnabled) {
             perfWindow.recordAcquire(elapsedUs(acquireStart, Clock::now()), gotFrame);
         }
@@ -712,6 +763,7 @@ int main(int argc, char* argv[]) {
         // and echoed back in the result so the callback emits on exactly these
         // frames.
         frameAimConfig.aim_output_enabled = aiming ? 1.0f : 0.0f;
+        frameAimConfig.px_per_count = cfg.pd.pxPerCount(controller::maskAds(frameButtonMask));
         // --- Per-frame dead-time compensation ---
         // inflight_comp subtracts the moves emitted but not yet visible in this
         // measurement, and deadtime_frames says HOW MANY frames' worth. That was a
@@ -794,6 +846,12 @@ int main(int argc, char* argv[]) {
             return;
         }
         ticket->bufferIndex = bufferIndex;
+        ticket->pinnedRgbData = pinnedRgbData;
+        ticket->width = width;
+        ticket->height = height;
+        ticket->bytesPerPixel = bytesPerPixel;
+        ticket->pixelFormat = pixelFormat;
+        ticket->aimingAtSubmit = aiming;
 
         // GPU CALLBACK API: Queue inference, callback fires when GPU completes.
         // No cudaStreamSynchronize - mouse movement happens in callback thread.
@@ -812,7 +870,7 @@ int main(int argc, char* argv[]) {
             frameAimConfig,
             pd_controller::Settings::kIouStickinessThreshold,
             cfg.headAimPoint, cfg.bodyAimPoint,
-            inferenceCallback, ticket);
+            inferenceCallback, ticket, pinnedDeviceData);
         if (cfg.perfStatsEnabled) {
             perfWindow.recordSubmit(elapsedUs(submitStart, Clock::now()));
         }
@@ -825,6 +883,10 @@ int main(int argc, char* argv[]) {
                 udpCapture.ReleaseFrame(failedBuffer);
             }
             ticket->bufferIndex = -1;
+            ticket->pinnedRgbData = nullptr;
+            ticket->width = 0;
+            ticket->height = 0;
+            ticket->aimingAtSubmit = false;
             ticket->submitTime = Clock::time_point{};
             ticket->captureUnixMicros = 0;
             ticket->busy.store(false, std::memory_order_release);
@@ -917,8 +979,11 @@ int main(int argc, char* argv[]) {
 
         // Tick. Submission is driven by the receive thread and the
         // post-completion hook; this loop is only the fallback drain plus
-        // housekeeping, so a plain sleep is enough and nothing wakes it per frame.
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        // housekeeping (clock sync 10Hz, idle precapture 10Hz, stats 1Hz).
+        // 5ms avoids waking Core 5 and try_lock'ing submitMutex 1000x/s in
+        // normal play; keep 1ms only when step-response injection is active.
+        const int mainTickMs = (cfg.calibrationStepPx > 0 && calibLogger) ? 1 : 5;
+        std::this_thread::sleep_for(std::chrono::milliseconds(mainTickMs));
 
         // Keep the game<->inference clock offset fresh. Self-throttled to ~10/s,
         // so calling it every ~1ms tick is cheap (~400 B/s).
@@ -1113,6 +1178,7 @@ int main(int argc, char* argv[]) {
         std::_Exit(0);
     }
 
+    aimCollector.stop();
     movementController.stop();
 
     return 0;

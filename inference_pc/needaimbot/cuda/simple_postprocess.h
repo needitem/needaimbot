@@ -12,10 +12,12 @@ struct Detection;  // Forward declaration
 
 // GPU State Structures
 
-// Hybrid-C controller state (GPU persistent): Smith predictor with 4-hypothesis
-// delay bank, alpha-beta filter, growing-memory startup, biquad harmonic
-// rejection, and SMC velocity feedforward. CMA-ES optimised, test robust_score
-// 1.170 (-52.4% vs reference).
+// PTOS + 3-Model IMM controller state (GPU persistent):
+// 4-hypothesis Smith delay bank (D={0,1,2,3}), each running a 3-mode
+// Interacting Multiple Model Kalman filter (Stationary / CV / Maneuver),
+// paired with a 2-DOF PTOS nonlinear gain curve and mode-gated zero-lag
+// velocity feedforward. CMA-ES optimised: test robust_score 0.9765
+// (-16.5% vs Hybrid-C 1.1701, -60.2% vs reference 2.456).
 struct AimState {
     float residual_x = 0.0f;
     float residual_y = 0.0f;
@@ -25,35 +27,32 @@ struct AimState {
     float h_ema = 0.0f;
 
     // In-flight move ring (OUTPUT px). Sized for the delay bank (D=0..3) plus
-    // the lead term, so the full compensation window is covered.
+    // extra margin, so the full compensation window is covered.
     static constexpr int kInflightMax = 8;
     float inflight_x[kInflightMax] = {};
     float inflight_y[kInflightMax] = {};
     int inflight_head = 0;
 
-    // 4-hypothesis delay bank: D = {0, 1, 2, 3} frames of plant delay.
-    // Each hypothesis runs its own alpha-beta position/velocity estimator;
-    // the one with the lowest innovation cost J is selected. This replaces
-    // a single deadtime_frames knob with automatic delay identification.
+    // 4-hypothesis delay bank (D = {0, 1, 2, 3}), each with 3 IMM motion modes
+    // (0 = Stationary, 1 = Constant Velocity, 2 = Maneuver/Reversal).
     static constexpr int kBankSize = 4;
-    float bank_px[kBankSize] = {};
-    float bank_py[kBankSize] = {};
-    float bank_vx[kBankSize] = {};
-    float bank_vy[kBankSize] = {};
+    static constexpr int kImmModes = 3;
+    float bank_px[kBankSize][kImmModes] = {};
+    float bank_py[kBankSize][kImmModes] = {};
+    float bank_vx[kBankSize][kImmModes] = {};
+    float bank_vy[kBankSize][kImmModes] = {};
+    float bank_p00[kBankSize][kImmModes] = {};
+    float bank_p01[kBankSize][kImmModes] = {};
+    float bank_p11[kBankSize][kImmModes] = {};
+    float bank_mu[kBankSize][kImmModes] = {};
     float bank_J[kBankSize] = {};
     int bank_fresh[kBankSize] = {};
-    int bank_n[kBankSize] = {};
     int sel = 1;
-
-    // Biquad TDF-II filter state (per axis), for harmonic rejection.
-    float biq_s1_x = 0.0f, biq_s2_x = 0.0f;
-    float biq_s1_y = 0.0f, biq_s2_y = 0.0f;
-    int biq_init = 0;
 };
 
-// Hybrid-C controller configuration. CMA-ES optimised defaults.
+// PTOS + 3-Model IMM controller configuration. CMA-ES optimised defaults.
 struct AimConfig {
-    // --- 19 tunables (alpha-beta filter, biquad, control law) ---
+    // --- 19 tunables (IMM filter, delay bank, 2-DOF PTOS control law) ---
     // Generated from aim_params.def; table order == field order (GPU layout).
 #define AIM_PARAM(name, type, def, key, desc) type name = def;
 #include "aim_params.def"
@@ -140,13 +139,15 @@ constexpr int kNumTunables = 0
 #include "aim_params.def"
 }  // namespace aim_config_layout
 
-static_assert(aim_config_layout::kNumTunables == 19, "aim_params.def must have 19 entries");
-static_assert(sizeof(AimConfig) == 100, "AimConfig layout changed (GPU-uploaded struct)");
-static_assert(offsetof(AimConfig, alpha) == 0, "AimConfig layout changed");
-static_assert(offsetof(AimConfig, growing_memory) == 32, "AimConfig layout changed");
-static_assert(offsetof(AimConfig, max_step) == 72, "AimConfig layout changed");
-static_assert(offsetof(AimConfig, distance_stickiness_factor) == 76, "AimConfig layout changed");
-static_assert(offsetof(AimConfig, shoot_offset_y) == 96, "AimConfig layout changed");
+static_assert(aim_config_layout::kNumTunables == 20, "aim_params.def must have 20 entries");
+static_assert(sizeof(AimConfig) == 104, "AimConfig layout changed (GPU-uploaded struct)");
+static_assert(offsetof(AimConfig, r_meas) == 0, "AimConfig layout changed");
+static_assert(offsetof(AimConfig, kp_lo) == 40, "AimConfig layout changed");
+static_assert(offsetof(AimConfig, max_step) == 68, "AimConfig layout changed");
+static_assert(offsetof(AimConfig, vel_damp_r) == 72, "AimConfig layout changed");
+static_assert(offsetof(AimConfig, px_per_count) == 76, "AimConfig layout changed");
+static_assert(offsetof(AimConfig, distance_stickiness_factor) == 80, "AimConfig layout changed");
+static_assert(offsetof(AimConfig, shoot_offset_y) == 100, "AimConfig layout changed");
 static_assert(std::is_standard_layout<AimConfig>::value, "AimConfig must be standard-layout");
 static_assert(std::is_trivially_copyable<AimConfig>::value, "AimConfig must be trivially copyable");
 }  // namespace gpa

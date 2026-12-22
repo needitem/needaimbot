@@ -658,7 +658,7 @@ bool SimpleInference::executeFusedPipeline(void* rawInput, int width, int height
                                            float confThreshold, int headClassId,
                                            uint32_t allowedClassMask, const AimConfig& aimConfig,
                                            float iouThreshold, float headYOffset, float bodyYOffset,
-                                           int resultSlot) {
+                                           int resultSlot, const void* mappedDeviceData) {
     size_t rawSize = static_cast<size_t>(width) * static_cast<size_t>(height) * static_cast<size_t>(inputBytesPerPixel());
 
     const size_t slotIdx = static_cast<size_t>(resultSlot);
@@ -668,9 +668,12 @@ bool SimpleInference::executeFusedPipeline(void* rawInput, int width, int height
 
     if (m_zeroCopy) {
         // Zero-copy: point the slot's mapped src cell at the frame's device alias
-        // instead of copying the frame (plain host store, no stream op). Falls
-        // back to a real H2D if this buffer turns out not to be device-mappable.
-        const uint8_t* dev = pinnedDevicePtr(rawInput);
+        // instead of copying the frame (plain host store, no stream op). Uses the
+        // caller's pre-resolved alias when supplied; otherwise resolves on demand
+        // and falls back to a real H2D if this buffer is not device-mappable.
+        const uint8_t* dev = mappedDeviceData
+            ? static_cast<const uint8_t*>(mappedDeviceData)
+            : pinnedDevicePtr(rawInput);
         if (dev) {
             m_h_slotInputs[slotIdx].src = dev;
         } else {
@@ -1335,7 +1338,8 @@ bool SimpleInference::runInferenceWithCallback(void* pinnedData, int width, int 
                                                 const AimConfig& aimConfig,
                                                 float iouStickinessThreshold,
                                                 float headYOffset, float bodyYOffset,
-                                                InferenceCallback callback, void* userData) {
+                                                InferenceCallback callback, void* userData,
+                                                const void* mappedDeviceData) {
     if (!m_loaded || !pinnedData || width <= 0 || height <= 0) return false;
     // Shutdown has begun and the caller's callback state is being torn down.
     if (!m_acceptSubmissions.load(std::memory_order_acquire)) return false;
@@ -1444,7 +1448,9 @@ bool SimpleInference::runInferenceWithCallback(void* pinnedData, int width, int 
         // - dGPU: patch the captured H2D memcpy node's source host pointer.
         cudaError_t err = cudaSuccess;
         if (m_zeroCopy) {
-            const uint8_t* dev = pinnedDevicePtr(pinnedData);
+            const uint8_t* dev = mappedDeviceData
+                ? static_cast<const uint8_t*>(mappedDeviceData)
+                : pinnedDevicePtr(pinnedData);
             if (!dev) {
                 err = cudaErrorInvalidValue;  // force the standard-path fallback below
             } else {
@@ -1465,7 +1471,8 @@ bool SimpleInference::runInferenceWithCallback(void* pinnedData, int width, int 
             if (!executeFusedPipeline(pinnedData, width, height,
                                       confThreshold, headClassId,
                                       allowedClassMask, aimConfig,
-                                      iouStickinessThreshold, headYOffset, bodyYOffset, callbackSlot)) {
+                                      iouStickinessThreshold, headYOffset, bodyYOffset,
+                                      callbackSlot, mappedDeviceData)) {
                 return clearInFlightAndFail(true);
             }
             m_graphFallbackCount.fetch_add(1, std::memory_order_relaxed);
@@ -1486,7 +1493,8 @@ bool SimpleInference::runInferenceWithCallback(void* pinnedData, int width, int 
         if (!executeFusedPipeline(pinnedData, width, height,
                                   confThreshold, headClassId,
                                   allowedClassMask, aimConfig,
-                                  iouStickinessThreshold, headYOffset, bodyYOffset, callbackSlot)) {
+                                  iouStickinessThreshold, headYOffset, bodyYOffset,
+                                  callbackSlot, mappedDeviceData)) {
             return clearInFlightAndFail(true);
         }
         m_standardLaunchCount.fetch_add(1, std::memory_order_relaxed);

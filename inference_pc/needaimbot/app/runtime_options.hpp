@@ -16,18 +16,32 @@ struct RuntimeOptions {
     bool helpRequested = false;
     bool collectCalib = false;
     int collectCalibCount = 500;
+    bool collectAim = false;
+    bool hasCollectAimDir = false;
+    int collectAimMaxFrames = 2000;
+    int collectAimIntervalMs = 200;
     std::filesystem::path configPath;
     std::filesystem::path debugDir;
     std::filesystem::path collectCalibDir;
+    std::filesystem::path collectAimDir;
+    std::string measureSensPath;  // --measure-sens output file (empty = off)
 };
 
 inline void printUsage(const char* exeName) {
     std::cout << "Usage: " << (exeName ? exeName : "simple_inference")
-              << " [config.json] [--debug] [--debug-dir DIR] [--button-test]\n"
+              << " [config.json] [--debug] [--debug-dir DIR] [--button-test] [--collect-aim [DIR] [MAX] [MS]]\n"
               << "  --debug              Save latest received RGB frame once per second\n"
               << "  --debug-dir DIR      Debug output directory (default: inference_pc/debug)\n"
               << "  --button-test        Print Makcu mouse button mask and exit with Ctrl+C\n"
-              << "  --collect-calib DIR [N]  Save N received RGB frames to DIR for int8 calibration (default N=500)\n";
+              << "  --collect-calib DIR [N]  Save N received RGB frames to DIR for int8 calibration (default N=500)\n"
+              << "  --measure-sens FILE  Record how far the view moves per mouse count (use tools/sens.py)\n"
+              << "  --collect-aim [DIR] [MAX] [MS]\n"
+              << "                       Collect frames + YOLO pseudo-labels ONLY while aiming\n"
+              << "                       (low-prio Core 0 background thread; default: datasets/aim_frames, MAX=2000, MS=200)\n";
+}
+
+inline bool isPositiveIntArg(const std::string& s) {
+    return !s.empty() && s.find_first_not_of("0123456789") == std::string::npos;
 }
 
 inline bool parseRuntimeOptions(int argc, char* argv[], RuntimeOptions& options) {
@@ -47,8 +61,43 @@ inline bool parseRuntimeOptions(int argc, char* argv[], RuntimeOptions& options)
             // Optional count: only consume the next arg if it is a positive integer.
             if (i + 1 < argc) {
                 const std::string nxt = argv[i + 1] ? argv[i + 1] : "";
-                if (!nxt.empty() && nxt.find_first_not_of("0123456789") == std::string::npos) {
+                if (isPositiveIntArg(nxt)) {
                     options.collectCalibCount = std::max(1, std::atoi(nxt.c_str()));
+                    ++i;
+                }
+            }
+        } else if (arg == "--measure-sens") {
+            if (i + 1 >= argc) {
+                std::cerr << "[Args] --measure-sens requires an output file" << std::endl;
+                return false;
+            }
+            options.measureSensPath = argv[++i];
+        } else if (arg == "--collect-aim") {
+            options.collectAim = true;
+            // Optional directory (non-flag, non-integer, non-.json config path)
+            if (i + 1 < argc) {
+                const std::string nxt = argv[i + 1] ? argv[i + 1] : "";
+                const bool endsWithJson =
+                    nxt.size() >= 5 && nxt.compare(nxt.size() - 5, 5, ".json") == 0;
+                if (!nxt.empty() && nxt[0] != '-' && !isPositiveIntArg(nxt) && !endsWithJson) {
+                    options.hasCollectAimDir = true;
+                    options.collectAimDir = nxt;
+                    ++i;
+                }
+            }
+            // Optional max frames per session
+            if (i + 1 < argc) {
+                const std::string nxt = argv[i + 1] ? argv[i + 1] : "";
+                if (isPositiveIntArg(nxt)) {
+                    options.collectAimMaxFrames = std::max(1, std::atoi(nxt.c_str()));
+                    ++i;
+                }
+            }
+            // Optional capture interval in milliseconds (minimum 50ms)
+            if (i + 1 < argc) {
+                const std::string nxt = argv[i + 1] ? argv[i + 1] : "";
+                if (isPositiveIntArg(nxt)) {
+                    options.collectAimIntervalMs = std::max(50, std::atoi(nxt.c_str()));
                     ++i;
                 }
             }

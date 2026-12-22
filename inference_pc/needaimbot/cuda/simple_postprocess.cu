@@ -69,16 +69,14 @@ __device__ __forceinline__ void readVec(const void* buffer, size_t idx, float (&
     }
 }
 
-__device__ __forceinline__ Detection shuffleDownDetection(
-    const Detection& det, unsigned mask, int offset) {
-    Detection out;
-    out.x1 = __shfl_down_sync(mask, det.x1, offset);
-    out.y1 = __shfl_down_sync(mask, det.y1, offset);
-    out.x2 = __shfl_down_sync(mask, det.x2, offset);
-    out.y2 = __shfl_down_sync(mask, det.y2, offset);
-    out.confidence = __shfl_down_sync(mask, det.confidence, offset);
-    out.classId = __shfl_down_sync(mask, det.classId, offset);
-    return out;
+// Copy lane src's detection to every lane.
+__device__ __forceinline__ void broadcastDetection(Detection& det, unsigned mask, int src) {
+    det.x1 = __shfl_sync(mask, det.x1, src);
+    det.y1 = __shfl_sync(mask, det.y1, src);
+    det.x2 = __shfl_sync(mask, det.x2, src);
+    det.y2 = __shfl_sync(mask, det.y2, src);
+    det.confidence = __shfl_sync(mask, det.confidence, src);
+    det.classId = __shfl_sync(mask, det.classId, src);
 }
 
 // Body-priority ranking. head and body are two DIFFERENT anchors on the same
@@ -102,34 +100,42 @@ __device__ __forceinline__ bool distCandidateBetter(
 __device__ __forceinline__ void warpReduceDistMin(
     Detection& det, float& score, int& isHead, int& valid) {
     constexpr unsigned kFullMask = 0xFFFFFFFFu;
+    // Reduce the keys with the owning lane, then move the winning box once.
+    int src = threadIdx.x & (WARP_SIZE - 1);
     for (int offset = WARP_SIZE >> 1; offset > 0; offset >>= 1) {
         const float otherScore = __shfl_down_sync(kFullMask, score, offset);
         const int otherValid = __shfl_down_sync(kFullMask, valid, offset);
         const int otherIsHead = __shfl_down_sync(kFullMask, isHead, offset);
-        const Detection otherDet = shuffleDownDetection(det, kFullMask, offset);
+        const int otherSrc = __shfl_down_sync(kFullMask, src, offset);
         if (otherValid &&
             (!valid || distCandidateBetter(otherIsHead, otherScore, isHead, score))) {
-            det = otherDet;
+            src = otherSrc;
             score = otherScore;
             isHead = otherIsHead;
             valid = 1;
         }
     }
+    src = __shfl_sync(kFullMask, src, 0);
+    broadcastDetection(det, kFullMask, src);
 }
 
 __device__ __forceinline__ void warpReduceIouMax(
     Detection& det, float& score, int& valid) {
     constexpr unsigned kFullMask = 0xFFFFFFFFu;
+    // Reduce the keys with the owning lane, then move the winning box once.
+    int src = threadIdx.x & (WARP_SIZE - 1);
     for (int offset = WARP_SIZE >> 1; offset > 0; offset >>= 1) {
         const float otherScore = __shfl_down_sync(kFullMask, score, offset);
         const int otherValid = __shfl_down_sync(kFullMask, valid, offset);
-        const Detection otherDet = shuffleDownDetection(det, kFullMask, offset);
+        const int otherSrc = __shfl_down_sync(kFullMask, src, offset);
         if (otherValid && (!valid || otherScore > score)) {
-            det = otherDet;
+            src = otherSrc;
             score = otherScore;
             valid = 1;
         }
     }
+    src = __shfl_sync(kFullMask, src, 0);
+    broadcastDetection(det, kFullMask, src);
 }
 
 // IoU Calculation (from unified_graph_pipeline.cu)
@@ -507,6 +513,15 @@ fusedPostprocessKernel(
         d_aim_state->frames_since_seen = prevFramesSinceSeen + 1;
         d_aim_state->residual_x = 0.0f;
         d_aim_state->residual_y = 0.0f;
+        // Advance each delay-bank hypothesis's 3-mode IMM prediction during brief
+        // detection gaps (matches the closed-loop simulator). Leaving bank_px
+        // frozen while the target keeps moving causes an innovation spike on
+        // the re-acquire frame.
+        if (d_aim_state->has_track && d_aim_config) {
+            for (int h = 0; h < AimState::kBankSize; ++h) {
+                immCoastPredict(d_aim_state, h, *d_aim_config);
+            }
+        }
         // We emit nothing this frame, and the in-flight ring must say so. Left
         // un-advanced, the moves from before the gap keep sitting at ring lag 1
         // even though N more frames have passed and they are long since visible

@@ -31,6 +31,11 @@ inline bool maskAiming(uint8_t mask) {
     return (mask & (kMakcuRightMask | kMakcuSide2Mask)) != 0;
 }
 
+// Right button = aiming down sights, which has its own in-game sensitivity.
+inline bool maskAds(uint8_t mask) {
+    return (mask & kMakcuRightMask) != 0;
+}
+
 inline bool maskThumbAiming(uint8_t mask) {
     return (mask & kMakcuSide2Mask) != 0;
 }
@@ -148,7 +153,12 @@ public:
     // onThreadStart runs once on the sender thread before it starts draining
     // the queue - the caller uses it to apply its own realtime/affinity policy
     // (kept out of this header, which stays platform-agnostic).
+    // In direct-callback mode, moves are written straight from the completion
+    // callback and the queue/sender thread is never used, so skip spawning it.
     void start(std::function<void()> onThreadStart = nullptr) {
+        if (settings_.directAimMoveInCallback) {
+            return;
+        }
         senderRunning_.store(true, std::memory_order_relaxed);
         senderThread_ = std::thread([this, onThreadStart = std::move(onThreadStart)]() {
             if (onThreadStart) onThreadStart();

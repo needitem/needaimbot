@@ -101,7 +101,8 @@ public:
                             uint64_t* outFrameId = nullptr, int* bufferIndex = nullptr,
                             uint32_t timeoutMs = 16, uint8_t* bytesPerPixel = nullptr,
                             uint8_t* pixelFormat = nullptr,
-                            uint64_t* outCaptureUnixMicros = nullptr);
+                            uint64_t* outCaptureUnixMicros = nullptr,
+                            void** outPinnedDeviceData = nullptr);
     void ReleaseFrame(int bufferIndex);
 
     uint64_t GetReceivedFrameCount() const { return m_receivedFrames.load(std::memory_order_relaxed); }
@@ -229,6 +230,11 @@ private:
     // reducing reservation failures / dropped frames. ~1.6MB each at 640^3.
     static constexpr int NUM_BUFFERS = 5;
     uint8_t* m_pinnedFrameBuffer[NUM_BUFFERS] = {};
+    // Pre-resolved device alias for each mapped pinned host buffer (Tegra zero-copy).
+    // Populated alongside cudaHostAlloc() and cleared on freePinnedBuffers(), so
+    // the hot path skips per-frame cudaHostGetDevicePointer() without risking stale
+    // aliases across pool reallocations.
+    uint8_t* m_pinnedFrameDeviceBuffer[NUM_BUFFERS] = {};
     size_t m_pinnedBufferSize = 0;
     bool m_usePinnedMemory = false;
 
@@ -254,6 +260,7 @@ private:
     std::atomic<int> m_latestBufferIndex{-1};
     std::condition_variable m_publishCv;
     std::mutex m_publishCvMutex;
+    std::atomic<int> m_publishWaiters{0};
     std::atomic<uint64_t> m_publishSeq{0};
     std::atomic<uint64_t> m_consumedSeq{0};
     // Guards the buffer POOL itself (the m_pinnedFrameBuffer pointers and the
@@ -272,14 +279,12 @@ private:
     std::mutex m_creditTargetMutex;
     sockaddr_in m_creditTargetAddr{};
     bool m_hasCreditTarget = false;
-    // Lock-free fast-path identity of the learned credit target. rememberCreditTarget
-    // runs for every valid chunk (~10^5/s) on the RT receive thread; the sender's
-    // address is effectively constant for a session, so these let the per-packet
-    // path skip m_creditTargetMutex entirely once learned and unchanged. Updated
-    // only under the mutex (learn / addr change); read relaxed on the hot path.
-    std::atomic<bool> m_creditTargetLearned{false};
-    std::atomic<uint32_t> m_creditTargetAddrId{0};  // raw sin_addr.s_addr snapshot
-    std::atomic<uint16_t> m_creditTargetPortId{0};  // raw sin_port snapshot
+    // Lock-free atomic snapshot of the learned credit target: packed as
+    // (uint64_t(sin_addr.s_addr) << 16) | sin_port (0 = not learned yet; port 0
+    // is never a valid received UDP source port). Lets both rememberCreditTarget
+    // (~10^5/s on the RT receive thread) and SendFrameCredit (every submitted
+    // frame) skip m_creditTargetMutex with zero risk of torn addr/port reads.
+    std::atomic<uint64_t> m_creditTargetEndpoint{0};
     std::atomic<uint64_t> m_creditSeq{0};
 
     std::atomic<uint64_t> m_receivedFrames{0};

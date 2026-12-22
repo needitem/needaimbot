@@ -161,6 +161,13 @@ bool UDPCapture::allocatePinnedBuffers(size_t size) {
             pinnedOk = false;
             break;
         }
+        void* devPtr = nullptr;
+        if (cudaHostGetDevicePointer(&devPtr, m_pinnedFrameBuffer[i], 0) == cudaSuccess) {
+            m_pinnedFrameDeviceBuffer[i] = static_cast<uint8_t*>(devPtr);
+        } else {
+            cudaGetLastError();
+            m_pinnedFrameDeviceBuffer[i] = nullptr;
+        }
     }
 
     if (!pinnedOk) {
@@ -169,6 +176,7 @@ bool UDPCapture::allocatePinnedBuffers(size_t size) {
                 cudaFreeHost(m_pinnedFrameBuffer[i]);
                 m_pinnedFrameBuffer[i] = nullptr;
             }
+            m_pinnedFrameDeviceBuffer[i] = nullptr;
         }
         for (int i = 0; i < NUM_BUFFERS; ++i) {
             m_pinnedFrameBuffer[i] = new (std::nothrow) uint8_t[size];
@@ -235,6 +243,7 @@ void UDPCapture::freePinnedBuffers() {
             }
             m_pinnedFrameBuffer[i] = nullptr;
         }
+        m_pinnedFrameDeviceBuffer[i] = nullptr;
         m_bufferPublishSeq[i].store(0, std::memory_order_relaxed);
         m_bufferState[i].store(BUFFER_FREE, std::memory_order_relaxed);
         m_bufferWidth[i].store(0, std::memory_order_relaxed);
@@ -331,11 +340,17 @@ bool UDPCapture::publishAssembledBuffer(int bufferIndex, uint16_t width, uint16_
     m_latestPublishedFrameId = frameId;
     m_hasLatestPublishedFrameId = true;
     m_latestPublishTime = publishTime;
-    {
-        std::lock_guard<std::mutex> lock(m_publishCvMutex);
-        m_publishSeq.store(publishGeneration, std::memory_order_release);
+    // Fast path: the event-driven consumer uses timeoutMs=0 + FrameReadyCallback
+    // and never sleeps on m_publishCv. Use a seq_cst store-load handshake with
+    // m_publishWaiters so we skip m_publishCvMutex + notify_one() completely when
+    // nobody is waiting, with zero lost-wakeup window when a blocking caller is.
+    m_publishSeq.store(publishGeneration, std::memory_order_seq_cst);
+    if (m_publishWaiters.load(std::memory_order_seq_cst) > 0) {
+        {
+            std::lock_guard<std::mutex> lock(m_publishCvMutex);
+        }
+        m_publishCv.notify_one();
     }
-    m_publishCv.notify_one();
     return true;
 }
 
@@ -379,33 +394,31 @@ void UDPCapture::clearFragmentState() {
 
 void UDPCapture::rememberCreditTarget(const sockaddr_in& addr) {
     // Hot path: called for every valid chunk. Skip the mutex once the target is
-    // learned and its address/port are unchanged (the common case for an entire
-    // session). Only lock to learn the target or when the sender's addr/port
-    // actually changes, keeping the per-packet cost to two relaxed atomic loads.
-    const uint32_t addrId = static_cast<uint32_t>(addr.sin_addr.s_addr);
-    const uint16_t portId = static_cast<uint16_t>(addr.sin_port);
-    if (m_creditTargetLearned.load(std::memory_order_acquire) &&
-        m_creditTargetAddrId.load(std::memory_order_relaxed) == addrId &&
-        m_creditTargetPortId.load(std::memory_order_relaxed) == portId) {
+    // learned and its (addr, port) are unchanged (the common case for an entire
+    // session), reducing the per-packet cost to a single atomic load.
+    const uint64_t packed =
+        (static_cast<uint64_t>(static_cast<uint32_t>(addr.sin_addr.s_addr)) << 16) |
+        static_cast<uint64_t>(static_cast<uint16_t>(addr.sin_port));
+    if (packed == 0) return;
+    if (m_creditTargetEndpoint.load(std::memory_order_relaxed) == packed) {
         return;
     }
     std::lock_guard<std::mutex> lock(m_creditTargetMutex);
     m_creditTargetAddr = addr;
     m_hasCreditTarget = true;
-    m_creditTargetAddrId.store(addrId, std::memory_order_relaxed);
-    m_creditTargetPortId.store(portId, std::memory_order_relaxed);
-    m_creditTargetLearned.store(true, std::memory_order_release);
+    m_creditTargetEndpoint.store(packed, std::memory_order_release);
 }
 
 bool UDPCapture::SendFrameCredit(uint32_t minFrameId, uint32_t credits) {
     if (m_recvSocket < 0 || credits == 0) return false;
 
+    const uint64_t packed = m_creditTargetEndpoint.load(std::memory_order_acquire);
+    if (packed == 0) return false;
+
     sockaddr_in target{};
-    {
-        std::lock_guard<std::mutex> lock(m_creditTargetMutex);
-        if (!m_hasCreditTarget) return false;
-        target = m_creditTargetAddr;
-    }
+    target.sin_family = AF_INET;
+    target.sin_addr.s_addr = static_cast<in_addr_t>(packed >> 16);
+    target.sin_port = static_cast<in_port_t>(packed & 0xFFFFu);
 
     // Credits are sent back to the source address learned from frame packets;
     // minFrameId is a barrier so the sender never intentionally repeats an old
@@ -574,6 +587,7 @@ bool UDPCapture::StartCapture() {
         std::lock_guard<std::mutex> lock(m_creditTargetMutex);
         m_hasCreditTarget = false;
         m_creditTargetAddr = sockaddr_in{};
+        m_creditTargetEndpoint.store(0, std::memory_order_release);
     }
     m_creditSeq.store(0, std::memory_order_relaxed);
     m_receivedFrames.store(0, std::memory_order_relaxed);
@@ -919,13 +933,15 @@ void UDPCapture::receiveThread() {
     };
 
     constexpr unsigned int kRecvBatchPackets = 32;
-    std::array<std::array<uint8_t, 65536>, kRecvBatchPackets> batchBuffers{};
+    constexpr size_t kMaxDatagramBytes = 65536;
+    // Heap-allocate the 2MB batch buffer instead of placing it on the thread stack.
+    std::vector<uint8_t> batchStorage(static_cast<size_t>(kRecvBatchPackets) * kMaxDatagramBytes);
     std::array<sockaddr_in, kRecvBatchPackets> batchFromAddr{};
     std::array<iovec, kRecvBatchPackets> batchIov{};
     std::array<mmsghdr, kRecvBatchPackets> batchMsgs{};
     for (unsigned int i = 0; i < kRecvBatchPackets; ++i) {
-        batchIov[i].iov_base = batchBuffers[i].data();
-        batchIov[i].iov_len = batchBuffers[i].size();
+        batchIov[i].iov_base = batchStorage.data() + static_cast<size_t>(i) * kMaxDatagramBytes;
+        batchIov[i].iov_len = kMaxDatagramBytes;
         batchMsgs[i].msg_hdr.msg_name = &batchFromAddr[i];
         batchMsgs[i].msg_hdr.msg_iov = &batchIov[i];
         batchMsgs[i].msg_hdr.msg_iovlen = 1;
@@ -937,11 +953,16 @@ void UDPCapture::receiveThread() {
     }
 
     uint64_t spinIdleCount = 0;
+    int prevBatchCount = 0;
     while (m_running.load(std::memory_order_relaxed)) {
-        for (unsigned int i = 0; i < kRecvBatchPackets; ++i) {
-            batchMsgs[i].msg_hdr.msg_namelen = sizeof(sockaddr_in);
-            batchMsgs[i].msg_len = 0;
+        // Only reset entries that the previous recvmmsg() actually populated.
+        // In busy-spin idle iterations prevBatchCount == 0, avoiding 32 struct
+        // writes on every EAGAIN spin.
+        for (int i = 0; i < prevBatchCount; ++i) {
+            batchMsgs[static_cast<size_t>(i)].msg_hdr.msg_namelen = sizeof(sockaddr_in);
+            batchMsgs[static_cast<size_t>(i)].msg_len = 0;
         }
+        prevBatchCount = 0;
 
         // Busy-spin mode polls with MSG_DONTWAIT instead of sleeping in the
         // kernel, trading a pinned 100%-busy receive core for skipping the
@@ -973,12 +994,13 @@ void UDPCapture::receiveThread() {
             continue;
         }
 
+        prevBatchCount = batchCount;
         const auto batchNow = std::chrono::steady_clock::now();
         for (int i = 0; i < batchCount; ++i) {
             if (((++packetsSinceCleanup) & (kCleanupPacketInterval - 1)) == 0) {
                 cleanupStaleFragments(batchNow);
             }
-            processPacket(batchBuffers[static_cast<size_t>(i)].data(),
+            processPacket(batchStorage.data() + static_cast<size_t>(i) * kMaxDatagramBytes,
                           static_cast<int>(batchMsgs[static_cast<size_t>(i)].msg_len),
                           batchNow,
                           &batchFromAddr[static_cast<size_t>(i)]);
@@ -990,11 +1012,13 @@ bool UDPCapture::AcquireFramePinned(void** pinnedRgbData, unsigned int* width,
                                     unsigned int* height, uint64_t* outFrameId,
                                     int* bufferIndex, uint32_t timeoutMs,
                                     uint8_t* bytesPerPixel, uint8_t* pixelFormat,
-                                    uint64_t* outCaptureUnixMicros) {
+                                    uint64_t* outCaptureUnixMicros,
+                                    void** outPinnedDeviceData) {
     if (!m_running.load(std::memory_order_relaxed)) return false;
 
-    const auto deadline = std::chrono::steady_clock::now() +
-                          std::chrono::milliseconds(timeoutMs);
+    const auto deadline = (timeoutMs == 0)
+        ? std::chrono::steady_clock::time_point{}
+        : std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
     while (m_running.load(std::memory_order_relaxed)) {
         const uint64_t seq = m_publishSeq.load(std::memory_order_acquire);
         if (seq != m_consumedSeq.load(std::memory_order_relaxed)) {
@@ -1013,6 +1037,7 @@ bool UDPCapture::AcquireFramePinned(void** pinnedRgbData, unsigned int* width,
                     m_consumedSeq.store(m_bufferPublishSeq[idx].load(std::memory_order_relaxed),
                                         std::memory_order_relaxed);
                     if (pinnedRgbData) *pinnedRgbData = m_pinnedFrameBuffer[idx];
+                    if (outPinnedDeviceData) *outPinnedDeviceData = m_pinnedFrameDeviceBuffer[idx];
                     if (width) *width = m_bufferWidth[idx].load(std::memory_order_relaxed);
                     if (height) *height = m_bufferHeight[idx].load(std::memory_order_relaxed);
                     if (outFrameId) *outFrameId = m_bufferFrameId[idx].load(std::memory_order_relaxed);
@@ -1042,10 +1067,15 @@ bool UDPCapture::AcquireFramePinned(void** pinnedRgbData, unsigned int* width,
         // consulting the timeout.
         if (std::chrono::steady_clock::now() >= deadline) return false;
         std::unique_lock<std::mutex> lock(m_publishCvMutex);
+        m_publishWaiters.fetch_add(1, std::memory_order_seq_cst);
+        struct WaiterGuard {
+            std::atomic<int>& counter;
+            ~WaiterGuard() { counter.fetch_sub(1, std::memory_order_release); }
+        } waiterGuard{m_publishWaiters};
         if (!m_running.load(std::memory_order_relaxed)) return false;
         m_publishCv.wait_until(lock, deadline, [&]() {
             return !m_running.load(std::memory_order_relaxed) ||
-                   (m_publishSeq.load(std::memory_order_acquire) !=
+                   (m_publishSeq.load(std::memory_order_seq_cst) !=
                     m_consumedSeq.load(std::memory_order_relaxed));
         });
     }
