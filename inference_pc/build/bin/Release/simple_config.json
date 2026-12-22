@@ -47,7 +47,6 @@
     "calibration_log_path": "calib.csv",
     "calibration_step_px": 0,
     "calibration_step_period_ms": 250,
-    "aim_y_scale": 1.0,
     "active_profile": "apex",
     "profiles": {
         "apex": {
@@ -55,6 +54,7 @@
             "conf_threshold": 0.25,
             "head_aim_point": 0.601,
             "body_aim_point": 0.15,
+            "aim_y_scale": 1.0,
             "shoot_offset_x": 0.0,
             "shoot_offset_y": 0.0,
             "aim_hip_px_per_count": 0.58,
@@ -65,6 +65,7 @@
             "conf_threshold": 0.25,
             "head_aim_point": 0.601,
             "body_aim_point": 0.15,
+            "aim_y_scale": 1.0,
             "shoot_offset_x": 0.0,
             "shoot_offset_y": 0.0
         }

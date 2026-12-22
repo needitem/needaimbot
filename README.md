@@ -91,7 +91,7 @@ Game PC에서는 빌드된 `game_pc_streamer.exe`를 관리자 권한으로 실�
 ## 게임별 프로필
 
 메인 설정 파일 `inference_pc/build/bin/Release/simple_config.json` 하나에 모두 들어 있습니다.
-모델, 감도, 조준 위치처럼 게임마다 다른 값만 `profiles`에 적고, 프로그램이 시작할 때 `active_profile`로 고른 프로필을 공통 값 위에 덮어씁니다.
+모델, 감도, 조준 위치, 세로 보정 세기(`aim_y_scale`)처럼 게임마다 다른 값만 `profiles`에 적고, 프로그램이 시작할 때 `active_profile`로 고른 프로필을 공통 값 위에 덮어씁니다.
 
 ```json
 {

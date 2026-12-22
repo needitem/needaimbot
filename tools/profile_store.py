@@ -111,7 +111,7 @@ def main(a):
             if p.pop(key, None) is None:
                 sys.exit("%s 프로필에 %s 항목이 없습니다." % (name, key))
         else:
-            known = {**aim_defaults(), SENS[1]: 0.0, **{k: v for k, v in d.items() if k not in ("profiles", "active_profile")}}
+            known = {**aim_defaults(), SENS[1]: 0.0, "aim_y_scale": 1.0, **{k: v for k, v in d.items() if k not in ("profiles", "active_profile")}}
             if key not in known:
                 sys.exit("모르는 항목입니다: %s" % key)
             try:
