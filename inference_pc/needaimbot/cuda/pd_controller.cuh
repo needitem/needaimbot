@@ -461,8 +461,9 @@ __device__ __forceinline__ void computeAimMovement(
     // Vertical strength trim (before clamp, like the previous controller)
     uy *= cfg.aim_y_scale;
 
-    // Slew limit
-    clampMaxStep(ux, uy, cfg.max_step);
+    // Slew limit. max_step is screen px and ux/uy are counts here: a limit fixed
+    // in counts would make the top tracking speed depend on the in-game sensitivity.
+    clampMaxStep(ux, uy, cfg.max_step / px_per_count);
 
     // Output gate
     if (cfg.aim_output_enabled == 0.0f) {

@@ -20,7 +20,7 @@
 // for experiments, and the program lists such overrides at startup.
 // Exception: px_per_count is measured per game (measure_sens.sh), not tuned.
 //
-// Units: errors/positions are model-input px; max_step is mouse counts.
+// Units: errors/positions are model-input px; max_step is screen px.
 // Infrastructure fields (aim_y_scale, aim_output_enabled, shoot offsets, ...)
 // are intentionally NOT in this table; they are hand-written because they
 // have special handling (clamping) or are not user JSON keys.
@@ -49,7 +49,7 @@ AIM_PARAM(r_acq,       float, 18.0f,    "aim_r_acq",       "PTOS fast-acquisitio
 AIM_PARAM(lead,        float, 1.0f,     "aim_lead",        "extra prediction horizon (frames) beyond hypothesis delay")
 AIM_PARAM(k_ff,        float, 1.02f,    "aim_k_ff",        "zero-lag velocity feedforward multiplier on (1-kp)*v")
 AIM_PARAM(w_stat,      float, 1.0000f,  "aim_w_stat",      "stationary-mode suppression weight on velocity feedforward")
-AIM_PARAM(max_step,    float, 24.632f,  "aim_max_step",    "per-frame move magnitude clamp (output px); <=0 disables")
+AIM_PARAM(max_step,    float, 14.2866f, "aim_max_step",    "per-frame move magnitude clamp (screen px at 143 fps); <=0 disables")
 AIM_PARAM(vel_damp_r,  float, 16.0f,    "aim_vel_damp_r",  "innovation magnitude (px) where the velocity gain is halved; <=0 disables")
 AIM_PARAM(px_per_count, float, 1.0f,   "aim_px_per_count", "screen px the view moves per mouse count (in-game sensitivity)")
 
