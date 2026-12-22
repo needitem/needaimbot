@@ -308,8 +308,7 @@ struct Config {
         }
         const nlohmann::json& over = profiles[name];
         for (const auto& item : over.items()) {
-            if (!j.contains(item.key()) && item.key() != "aim_px_per_count" &&
-                item.key() != "aim_hip_px_per_count") {
+            if (!j.contains(item.key()) && !pd_controller::Settings::isKey(item.key())) {
                 std::cerr << "[Config] Profile " << name << ": unknown key \""
                           << item.key() << "\"" << std::endl;
             }
@@ -323,9 +322,8 @@ struct Config {
                       << ": aiming sensitivity not measured, using the normal one" << std::endl;
         } else if (ads <= 0.0f) {
             // Never inherit another game's sensitivity: run uncorrected instead.
-            j["aim_px_per_count"] = 1.0f;
-            j["aim_hip_px_per_count"] = 0.0f;
-            j["aim_lead"] = 0.0f;
+            j.erase("aim_px_per_count");
+            j.erase("aim_hip_px_per_count");
             std::cout << "[Config] *** Profile " << name
                       << ": sensitivity not measured - run ./measure_sens.sh " << name
                       << " ***" << std::endl;
@@ -496,8 +494,7 @@ struct Config {
                              " must be the aim_tuned_fps baseline, not already-rescaled"
                              " values, or they get rescaled twice. ***" << std::endl;
             }
-            std::cout << "[Config]     Refresh with tools/preset.sh {320|160}, or delete"
-                         " the file to be reseeded from simple_config.default.json."
+            std::cout << "[Config]     Refresh by starting from simple_config.default.json."
                       << std::endl;
         }
         std::cout << "[Config] Stage timing: "

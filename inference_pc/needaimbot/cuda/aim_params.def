@@ -14,6 +14,12 @@
 // the GPU. Do NOT reorder, insert, or change types without updating the
 // layout static_asserts in simple_postprocess.h.
 //
+// These defaults ARE the shipped tuning, for every game. Tune here and rebuild;
+// do not copy the values into config files, where they go stale. A key
+// written in simple_config.json (or in a game profile) still overrides its entry,
+// for experiments, and the program lists such overrides at startup.
+// Exception: px_per_count is measured per game (measure_sens.sh), not tuned.
+//
 // Units: errors/positions are model-input px; max_step is mouse counts.
 // Infrastructure fields (aim_y_scale, aim_output_enabled, shoot offsets, ...)
 // are intentionally NOT in this table; they are hand-written because they
@@ -25,23 +31,23 @@
 AIM_PARAM(r_meas,      float, 17.8754f, "aim_r_meas",      "measurement variance R (px^2)")
 AIM_PARAM(q_stat,      float, 0.00011f, "aim_q_stat",      "mode 0 (stationary) position process variance")
 AIM_PARAM(q_cv,        float, 0.00038f, "aim_q_cv",        "mode 1 (constant-velocity) velocity process variance")
-AIM_PARAM(q_man,       float, 6.8849f,  "aim_q_man",       "mode 2 (maneuver/ADAD) velocity process variance")
+AIM_PARAM(q_man,       float, 2.5f,     "aim_q_man",       "mode 2 (maneuver/ADAD) velocity process variance")
 AIM_PARAM(p_stay0,     float, 0.9279f,  "aim_p_stay0",     "Markov stay probability for stationary mode")
 AIM_PARAM(p_stay1,     float, 0.9980f,  "aim_p_stay1",     "Markov stay probability for constant-velocity mode")
 AIM_PARAM(p_stay2,     float, 0.5745f,  "aim_p_stay2",     "Markov stay probability for maneuver mode")
 
 // --- 4-Hypothesis Smith delay bank ---
-AIM_PARAM(j_lam,       float, 0.5811f,  "aim_j_lam",       "EMA decay of per-hypothesis innovation cost J")
-AIM_PARAM(hyst,        float, 0.0200f,  "aim_hyst",        "relative J margin required to switch delay hypothesis")
+AIM_PARAM(j_lam,       float, 0.68f,    "aim_j_lam",       "EMA decay of per-hypothesis innovation cost J")
+AIM_PARAM(hyst,        float, 0.22f,    "aim_hyst",        "relative J margin required to switch delay hypothesis")
 AIM_PARAM(reinit_gate, float, 35.865f,  "aim_reinit_gate", "innovation magnitude (px) above which a hypothesis re-inits")
 
 // --- 2-DOF PTOS control law + mode-gated zero-lag velocity feedforward ---
-AIM_PARAM(kp_lo,       float, 0.2768f,  "aim_kp_lo",       "near-target precision tracking gain")
-AIM_PARAM(kp_hi,       float, 0.9046f,  "aim_kp_hi",       "far-target PTOS fast-acquisition gain")
-AIM_PARAM(db,          float, 1.2746f,  "aim_db",          "soft deadzone radius (px), g = e^2/(e^2+db^2)")
-AIM_PARAM(r_acq,       float, 5.1107f,  "aim_r_acq",       "PTOS fast-acquisition onset radius (px)")
-AIM_PARAM(lead,        float, 0.0f,     "aim_lead",        "extra prediction horizon (frames) beyond hypothesis delay")
-AIM_PARAM(k_ff,        float, 1.0545f,  "aim_k_ff",        "zero-lag velocity feedforward multiplier on (1-kp)*v")
+AIM_PARAM(kp_lo,       float, 0.34f,    "aim_kp_lo",       "near-target precision tracking gain")
+AIM_PARAM(kp_hi,       float, 0.85f,    "aim_kp_hi",       "far-target PTOS fast-acquisition gain")
+AIM_PARAM(db,          float, 2.6f,     "aim_db",          "soft deadzone radius (px), g = e^2/(e^2+db^2)")
+AIM_PARAM(r_acq,       float, 18.0f,    "aim_r_acq",       "PTOS fast-acquisition onset radius (px)")
+AIM_PARAM(lead,        float, 1.0f,     "aim_lead",        "extra prediction horizon (frames) beyond hypothesis delay")
+AIM_PARAM(k_ff,        float, 1.02f,    "aim_k_ff",        "zero-lag velocity feedforward multiplier on (1-kp)*v")
 AIM_PARAM(w_stat,      float, 1.0000f,  "aim_w_stat",      "stationary-mode suppression weight on velocity feedforward")
 AIM_PARAM(max_step,    float, 24.632f,  "aim_max_step",    "per-frame move magnitude clamp (output px); <=0 disables")
 AIM_PARAM(vel_damp_r,  float, 16.0f,    "aim_vel_damp_r",  "innovation magnitude (px) where the velocity gain is halved; <=0 disables")

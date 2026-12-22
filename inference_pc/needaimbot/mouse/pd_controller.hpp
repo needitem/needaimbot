@@ -30,6 +30,9 @@ public:
     // px_per_count (table above) is the aim-down-sights sensitivity; this one is
     // used when aiming without the right button. <= 0 = same as px_per_count.
     float hip_px_per_count = 0.0f;
+    // False until a sensitivity is configured. The extra frame of prediction
+    // (lead) overshoots when the loop gain is unknown, so it stays off until then.
+    bool sens_measured = false;
 
     static constexpr float kIouStickinessThreshold = 0.3f;
 
@@ -38,6 +41,7 @@ public:
 #define AIM_PARAM(name, type, def, key, desc) c.name = name;
 #include "aim_params.def"
         c.aim_y_scale = aim_y_scale;
+        if (!sens_measured) c.lead = 0.0f;
         return c;
     }
 
@@ -55,6 +59,12 @@ public:
         return (ads || hip_px_per_count <= 0.0f) ? px_per_count : hip_px_per_count;
     }
 
+    static bool isKey(const std::string& k) {
+#define AIM_PARAM(name, type, def, key, desc) if (k == key) return true;
+#include "aim_params.def"
+        return k == "aim_y_scale" || k == "aim_hip_px_per_count";
+    }
+
     void load(const nlohmann::json& j) {
         // get<type>() is what the implicit json -> arithmetic conversion
         // calls, so this matches the former per-field lines exactly.
@@ -62,11 +72,14 @@ public:
         if (j.contains(key)) name = j[key].get<type>();
 #include "aim_params.def"
 
+        sens_measured = j.contains("aim_px_per_count");
+
         // Divisor of every emitted move: a bad value would fling the mouse.
         if (!(px_per_count >= 0.05f && px_per_count <= 20.0f)) {
             std::cerr << "[Config] aim_px_per_count=" << px_per_count
                       << " is outside 0.05..20; using 1.0" << std::endl;
             px_per_count = 1.0f;
+            sens_measured = false;
         }
 
         if (j.contains("aim_hip_px_per_count")) {
@@ -85,13 +98,19 @@ public:
     }
 
     void save(nlohmann::json& j) const {
-#define AIM_PARAM(name, type, def, key, desc) j[key] = name;
+        // Only what differs from the built-in tuning: writing all of it would
+        // pin today's values and hide later changes to aim_params.def.
+#define AIM_PARAM(name, type, def, key, desc) if (name != def) j[key] = name;
 #include "aim_params.def"
         j["aim_y_scale"] = aim_y_scale;
-        j["aim_hip_px_per_count"] = hip_px_per_count;
+        if (sens_measured) {
+            j["aim_px_per_count"] = px_per_count;
+            j["aim_hip_px_per_count"] = hip_px_per_count;
+        }
     }
 
     void print() const {
+        const float lead = gpuConfig().lead;  // what actually runs
         std::cout << "[Config] PTOS+IMM: kp_lo=" << kp_lo
                   << " kp_hi=" << kp_hi << " r_acq=" << r_acq
                   << " db=" << db << " k_ff=" << k_ff
@@ -108,6 +127,15 @@ public:
                   << " vel_damp_r=" << vel_damp_r
                   << " px_per_count(ads/hip)=" << px_per_count << "/"
                   << pxPerCount(false) << std::endl;
+        std::cout << "[Config] Aim overrides from config:";
+        bool any = false;
+#define AIM_PARAM(name, type, def, key, desc)                                  \
+        if (std::string(key) != "aim_px_per_count" && this->name != def) {     \
+            std::cout << " " << key << "=" << this->name << " (built-in " << def << ")"; \
+            any = true;                                                        \
+        }
+#include "aim_params.def"
+        std::cout << (any ? "" : " none") << std::endl;
         std::cout << "[Config] Vertical assist scale: " << aim_y_scale << std::endl;
     }
 };

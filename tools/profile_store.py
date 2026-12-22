@@ -17,6 +17,7 @@ import json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 CFG = os.environ.get("NEEDAIMBOT_CONFIG", os.path.join(ROOT, "inference_pc/build/bin/Release/simple_config.json"))
+AIM_DEF = os.path.join(ROOT, "inference_pc/needaimbot/cuda/aim_params.def")
 SENS = ("aim_px_per_count", "aim_hip_px_per_count")
 RESERVED = {"show", "scale", "use", "new", "set", "unset", "list"}
 
@@ -40,6 +41,13 @@ def store(path, d):
         json.dump(d, f, indent=4, ensure_ascii=False)
         f.write("\n")
     os.replace(tmp, path)
+
+
+def aim_defaults():
+    """코드에 내장된 조준 값. 설정 파일에는 없어도 프로필에서 덮어쓸 수 있다."""
+    with open(AIM_DEF) as f:
+        found = re.findall(r'^AIM_PARAM\(\w+,\s*\w+,\s*([-0-9.]+)f,\s*"(\w+)"', f.read(), re.M)
+    return {k: float(v) for v, k in found}
 
 
 def profiles(d):
@@ -103,13 +111,14 @@ def main(a):
             if p.pop(key, None) is None:
                 sys.exit("%s 프로필에 %s 항목이 없습니다." % (name, key))
         else:
-            if key in ("profiles", "active_profile") or (key not in d and key not in SENS):
+            known = {**aim_defaults(), SENS[1]: 0.0, **{k: v for k, v in d.items() if k not in ("profiles", "active_profile")}}
+            if key not in known:
                 sys.exit("모르는 항목입니다: %s" % key)
             try:
                 val = json.loads(a[2])
             except ValueError:
                 val = a[2]
-            want = d.get(key, 1.0)
+            want = known[key]
             number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
             if not (type(val) is type(want) or (number(val) and number(want))):
                 sys.exit("%s 의 값 형식이 맞지 않습니다 (지금 공통 값: %s)" % (key, json.dumps(want)))

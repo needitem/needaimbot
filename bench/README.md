@@ -71,9 +71,8 @@ INT8 엔진은 calibration data 없이 빌드됨 (trtexec 자동 범위 할당).
 
 ## 하네스를 쓸 때 걸린 함정 (전부 실제로 겪음)
 
-- **문서에 손으로 적은 값은 반드시 어긋난다.** `inference_pc/presets/README.md` 의 값
-  표가 한 세대 뒤처져 있었다. 표는 데이터의 사본이므로 데이터에서 생성해야 한다
-  (`tools/gen_preset_readme.py`, `preset.sh` 가 매 실행마다 호출).
+- **문서에 손으로 적은 값은 반드시 어긋난다.** 프리셋 문서의 값 표가 한 세대
+  뒤처져 있었다. 값은 한 곳(`needaimbot/cuda/aim_params.def`)에만 둔다.
 
 
 - **탐색 seed 와 확정 seed 를 분리할 것.** 안 하면 노이즈 실현값에 맞춘 걸 실력으로

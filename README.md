@@ -30,10 +30,9 @@ UDP 전송만 담당하는 **듀얼 PC 아키텍처**.
 │   ├── simple_config.default.json
 │   ├── CONFIG_REFERENCE.md
 │   ├── needaimbot/       # 핵심 소스 (app, capture, cuda, mouse)
-│   ├── presets/          # 프리셋 설정
 │   └── third_party/
 ├── bench/                # 조준 튜닝 하네스 (Python)
-├── tools/                # 운영 도구 (측정, 네트워크 튜닝, 프리셋)
+├── tools/                # 운영 도구 (측정, 프로필, 네트워크 튜닝)
 ├── needaimbot.sh         # Inference PC 실행 스크립트 (Jetson 클럭 고정 포함)
 ├── needaimbot_stable.sh  # 안정 버전 실행 스크립트
 ├── measure_sens.sh       # 인게임 마우스 감도 측정 스크립트
@@ -149,14 +148,13 @@ Game PC에서는 빌드된 `game_pc_streamer.exe`를 관리자 권한으로 실�
 ```
 
 - 조준 감도는 잴 때 쓴 조준경 배율에만 맞습니다. 가장 자주 쓰는 조준경으로 재세요.
-- 감도는 메인 설정 파일의 프로필에 저장되므로 `preset.sh`로 프리셋을 적용해도 지워지지 않습니다.
 - `결과가 불안정함`이 나오면 무늬가 더 뚜렷한 곳을 보고, 재는 동안 마우스와 캐릭터를 움직이지 마세요.
 
 ## 설정
 
 - **기본 설정**: `inference_pc/simple_config.default.json`을 복사하여 수정
 - **설정 항목 레퍼런스**: `inference_pc/CONFIG_REFERENCE.md`
-- **프리셋**: `inference_pc/presets/` 디렉터리
+- **조준 튜닝 값**: `inference_pc/needaimbot/cuda/aim_params.def`. 모든 게임에 공통이고, 고치면 다시 빌드합니다. 시험할 때는 설정 파일이나 프로필에 같은 키를 적으면 덮어씁니다.
 - **Game PC 네트워크**: `game_pc_rust/config.ini`
 
 ## 도구 (tools/)
@@ -165,13 +163,10 @@ Game PC에서는 빌드된 `game_pc_streamer.exe`를 관리자 권한으로 실�
 |---|---|
 | `sens.py` | 감도 측정 본체. `measure_sens.sh`가 실행한다 |
 | `profile_store.py` | 프로필 관리 본체. `profile.sh`가 실행한다 |
-| `preset.sh` | 프리셋 적용 및 프리셋 README 자동 생성 |
-| `gen_preset_readme.py` | 프리셋 문서 생성 |
 | `net_tune.sh` | 네트워크 튜닝 (sysctl 등) |
 | `net_measure.sh` | 네트워크 지연시간 측정 |
 | `net_coalesce_probe.sh` | NIC coalesce 설정 탐색 |
 | `needaimbot-nettune.service` | 네트워크 튜닝 systemd 서비스 |
-| `install_hooks.sh` | Git pre-commit hook 설치 |
 | `latency_mode_benchmark.py` | 지연시간 모드 벤치마크 |
 | `makcu_square.py` | Makcu 사각파 테스트 |
 | `udp_capture_benchmark.cpp` | UDP 캡처 벤치마크 (C++) |
