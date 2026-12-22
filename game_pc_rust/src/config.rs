@@ -40,7 +40,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            inference_ip: "192.0.2.100".to_string(),
+            inference_ip: "192.0.2.10".to_string(),
             send_port: 5007,
             local_bind_ip: String::new(),
             capture_x: 0,

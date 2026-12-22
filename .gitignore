@@ -67,3 +67,6 @@ inference_pc/build_stable/
 
 # ── game_pc_rust cargo output ──
 game_pc_rust/target/
+
+# ── machine-local network settings (real addresses) ──
+tools/net_local.sh

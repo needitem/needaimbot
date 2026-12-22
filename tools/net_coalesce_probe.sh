@@ -5,7 +5,11 @@
 # Also tries rx-frames: the NIC additionally interrupts every 64 frames, and at
 # ~35k pps that batching may matter more than the timer.
 IFACE=eno1
-HOST=${1:-192.0.2.1}
+# Real address lives in the git-ignored tools/net_local.sh (PEER=<game pc ip>).
+PEER=192.0.2.1
+LOCAL_CONF="$(dirname "$(readlink -f "$0")")/net_local.sh"
+[ -f "$LOCAL_CONF" ] && . "$LOCAL_CONF"
+HOST=${1:-$PEER}
 probe() {  # $1 = human label
   local r; r=$(ping -c 200 -i 0.01 -q "$HOST" 2>&1 | tail -1)
   printf "  %-28s %s\n" "$1" "$r"

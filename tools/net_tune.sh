@@ -14,7 +14,11 @@ JUMBO_MTU=9000                # NIC maxmtu is 16383; 9000 is the interoperable s
 # The app pins its realtime threads to cores 4-7 (main/recv/callback/sender),
 # so NIC IRQs are steered to 0-3 to stop them preempting those threads.
 APP_FREE_CORES="0-3"
-PEER=192.0.2.1            # the SSH session runs over this link - see mtu-on
+# the SSH session runs over this link - see mtu-on
+# Real address lives in the git-ignored tools/net_local.sh (PEER=<game pc ip>).
+PEER=192.0.2.1
+LOCAL_CONF="$(dirname "$(readlink -f "$0")")/net_local.sh"
+[ -f "$LOCAL_CONF" ] && . "$LOCAL_CONF"
 WATCHDOG_S=20
 STATEF=/tmp/net_tune_mtu_state
 
@@ -174,7 +178,7 @@ case "$1" in
   verify)
     # 8972 = 9000 - 20(IP) - 8(ICMP). Must PASS end-to-end before the sender's
     # payload is raised; if it fails, the path cannot carry jumbo - revert.
-    if ping -c 3 -W 2 -M do -s 8972 ${2:-192.0.2.1} >/dev/null 2>&1; then
+    if ping -c 3 -W 2 -M do -s 8972 ${2:-$PEER} >/dev/null 2>&1; then
       echo "  JUMBO PATH OK (8972B unfragmented) - safe to raise the sender payload"
     else
       echo "  JUMBO PATH FAILED - do NOT raise the sender payload; run mtu-off"
