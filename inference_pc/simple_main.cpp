@@ -762,6 +762,7 @@ int main(int argc, char* argv[]) {
         if (controller::maskShooting(frameButtonMask)) {
             frameAimConfig.shoot_offset_x = cfg.shootOffsetX;
             frameAimConfig.shoot_offset_y = cfg.shootOffsetY;
+            frameAimConfig.r_meas *= cfg.pd.fire_r_scale;
         }
         // Inference also runs while the aim key is up (keep-warm), and nothing is
         // sent on those frames. The GPU has to know, because it records every

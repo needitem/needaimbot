@@ -47,18 +47,18 @@
     "calibration_log_path": "calib.csv",
     "calibration_step_px": 0,
     "calibration_step_period_ms": 250,
-    "active_profile": "apex",
+    "active_profile": "deltaforce",
     "profiles": {
         "apex": {
             "engine_path": "engines/sunxds_0.8.3_apex_ft_v1_claude_320_fp16in_opt5.engine",
             "conf_threshold": 0.25,
             "head_aim_point": 0.601,
             "body_aim_point": 0.15,
-            "aim_y_scale": 1.0,
+            "aim_y_scale": 0.1,
             "shoot_offset_x": 0.0,
             "shoot_offset_y": 0.0,
-            "aim_hip_px_per_count": 0.58,
-            "aim_px_per_count": 0.58
+            "aim_hip_px_per_count": 0.5888,
+            "aim_px_per_count": 0.5893
         },
         "deltaforce": {
             "engine_path": "engines/sunxds_0.8.3_deltaforce_ft_v4_claude_320_fp16in_opt5.engine",
@@ -67,7 +67,10 @@
             "body_aim_point": 0.15,
             "aim_y_scale": 1.0,
             "shoot_offset_x": 0.0,
-            "shoot_offset_y": 0.0
+            "shoot_offset_y": 0.0,
+            "aim_px_per_count": 0.7026,
+            "aim_hip_px_per_count": 0.6281,
+            "aim_fire_r_scale": 1.5
         }
     }
 }

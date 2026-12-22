@@ -27,6 +27,10 @@ public:
 
     // --- Infrastructure ---
     float aim_y_scale = 1.0f;
+    // While the trigger is held, multiply r_meas by this. Each shot kicks the view
+    // once; at the normal R the filter reads the kick as target motion and
+    // overshoots. Costs some horizontal tracking of strafing targets. 1 = off.
+    float fire_r_scale = 1.0f;
     // px_per_count (table above) is the aim-down-sights sensitivity; this one is
     // used when aiming without the right button. <= 0 = same as px_per_count.
     float hip_px_per_count = 0.0f;
@@ -62,7 +66,7 @@ public:
     static bool isKey(const std::string& k) {
 #define AIM_PARAM(name, type, def, key, desc) if (k == key) return true;
 #include "aim_params.def"
-        return k == "aim_y_scale" || k == "aim_hip_px_per_count";
+        return k == "aim_y_scale" || k == "aim_hip_px_per_count" || k == "aim_fire_r_scale";
     }
 
     void load(const nlohmann::json& j) {
@@ -95,6 +99,15 @@ public:
         if (j.contains("aim_y_scale")) {
             aim_y_scale = std::clamp(j["aim_y_scale"].get<float>(), 0.0f, 4.0f);
         }
+
+        if (j.contains("aim_fire_r_scale")) {
+            fire_r_scale = j["aim_fire_r_scale"].get<float>();
+            if (!(fire_r_scale >= 1.0f && fire_r_scale <= 4.0f)) {
+                std::cerr << "[Config] aim_fire_r_scale=" << fire_r_scale
+                          << " is outside 1..4; using 1 (off)" << std::endl;
+                fire_r_scale = 1.0f;
+            }
+        }
     }
 
     void save(nlohmann::json& j) const {
@@ -103,6 +116,7 @@ public:
 #define AIM_PARAM(name, type, def, key, desc) if (name != def) j[key] = name;
 #include "aim_params.def"
         j["aim_y_scale"] = aim_y_scale;
+        if (fire_r_scale != 1.0f) j["aim_fire_r_scale"] = fire_r_scale;
         if (sens_measured) {
             j["aim_px_per_count"] = px_per_count;
             j["aim_hip_px_per_count"] = hip_px_per_count;
@@ -137,6 +151,8 @@ public:
 #include "aim_params.def"
         std::cout << (any ? "" : " none") << std::endl;
         std::cout << "[Config] Vertical assist scale: " << aim_y_scale << std::endl;
+        std::cout << "[Config] Measurement noise while firing: x" << fire_r_scale
+                  << (fire_r_scale == 1.0f ? " (off)" : "") << std::endl;
     }
 };
 
