@@ -82,9 +82,10 @@ private:
     static constexpr float kMinMovePx = 10.0f;      // over kSpan frames
     // Evidence in px^2: how much the measured value counts, and how much is remembered.
     static constexpr float kPrior = 3000.0f, kMemory = 12000.0f;
+    static constexpr int kMinSamples = 8;           // a delay with fewer is not judged: one sample always fits
     static constexpr float kMaxScale = 1.7f;
 
-    struct Sums { float xy = 0.0f, xx = 0.0f, yy = 0.0f; };
+    struct Sums { float xy = 0.0f, xx = 0.0f, yy = 0.0f; int samples = 0; };
 
     static int at(int i) { return i & (kRing - 1); }
 
@@ -93,6 +94,7 @@ private:
         s.xy -= own * moved;  // our move to the right shifts the target to the left
         s.xx += own * own;
         s.yy += moved * moved;
+        s.samples = std::min(s.samples + 1, kMinSamples);
         if (s.xx > kMemory) {
             const float keep = kMemory / s.xx;
             s.xy *= keep;
@@ -107,7 +109,7 @@ private:
         const Sums* best = nullptr;
         float leastError = 1.0f;
         for (const Sums& s : sums_[ads]) {
-            if (!(s.xx > 0.0f && s.yy > 0.0f && s.xy > 0.0f)) continue;
+            if (s.samples < kMinSamples || !(s.yy > 0.0f && s.xy > 0.0f)) continue;
             const float error = 1.0f - s.xy * s.xy / (s.xx * s.yy);
             if (error < leastError) { leastError = error; best = &s; }
         }
