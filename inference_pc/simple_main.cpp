@@ -27,6 +27,7 @@
 #include "needaimbot/mouse/controller.h"
 #include "needaimbot/mouse/pd_controller.hpp"
 #include "needaimbot/mouse/recoil_learner.hpp"
+#include "needaimbot/mouse/recoil_store.hpp"
 #include "needaimbot/app/engine_locator.hpp"
 #include "needaimbot/app/runtime_options.hpp"
 #include "needaimbot/app/config.hpp"
@@ -242,6 +243,7 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
 int main(int argc, char* argv[]) {
     std::signal(SIGINT, signalHandler);
     std::signal(SIGTERM, signalHandler);
+    std::signal(SIGHUP, signalHandler);  // terminal closed: still shut down cleanly
 
     std::cout << "=== Simple Aimbot (Full GPU Pipeline) ===" << std::endl;
 
@@ -433,9 +435,23 @@ int main(int argc, char* argv[]) {
     callbackCtx.initFromConfig(cfg);  // Cache config values (lock-free)
 
     std::unique_ptr<RecoilLearner> recoilLearner;
+    std::filesystem::path recoilPath;
     if (cfg.pd.recoilLearnActive()) {
         recoilLearner = std::make_unique<RecoilLearner>();
         callbackCtx.recoil = recoilLearner.get();
+        recoilPath = recoil_store::pathFor(configPath, cfg.activeProfile);
+        switch (recoil_store::load(recoilPath, *recoilLearner)) {
+            case recoil_store::LoadResult::Loaded:
+                std::cout << "[Recoil] Loaded " << recoilLearner->summary().patterns << " pattern(s) from "
+                          << recoilPath.string() << std::endl;
+                break;
+            case recoil_store::LoadResult::Rejected:
+                std::cerr << "[Recoil] " << recoilPath.string()
+                          << " is damaged or from another version - starting empty" << std::endl;
+                break;
+            case recoil_store::LoadResult::None:
+                break;
+        }
     }
 
     // Calibration logger (opt-in). Owns the record buffer; dumps CSV on exit.
@@ -1226,6 +1242,11 @@ int main(int argc, char* argv[]) {
 
     aimCollector.stop();
     movementController.stop();
+
+    // Only after the drain above: no callback can be inside step() any more.
+    if (recoilLearner && !recoilPath.empty() && recoil_store::save(recoilPath, *recoilLearner)) {
+        std::cout << "[Recoil] Saved to " << recoilPath.string() << std::endl;
+    }
 
     return 0;
 }

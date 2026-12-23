@@ -113,9 +113,28 @@ Game PC에서는 빌드된 `game_pc_streamer.exe`를 관리자 권한으로 실�
 ./profile.sh set engine_path engines/모델.engine valorant
 ./profile.sh set conf_threshold 0.3 valorant
 ./profile.sh unset conf_threshold valorant  # 프로필에서 빼고 공통 값 쓰기
+./profile.sh forget-recoil valorant         # 배워 둔 총기 반동 지우기 (프로그램을 끈 뒤에)
 ```
 
 감도를 재지 않은 프로필은 보정 없이(1.0) 실행되고 경고가 나옵니다. 새 프로필은 먼저 감도를 재세요.
+
+## 수직 반동 학습
+
+연사할 때 화면이 얼마나 뜨는지를 플레이 중에 스스로 배워, 다음 연사부터 뜨기 전에 미리 내립니다.
+총을 고르거나 총마다 따로 잴 필요는 없습니다. 배운 내용은 종료할 때 저장하고 다음 실행 때 불러옵니다.
+
+![수직 반동 학습 전과 후 비교](docs/recoil_before_after.gif)
+
+| G3 반동, 연사 7회 | 끔 | 켬 (이전 실행에서 7회 배운 뒤) |
+|---|---|---|
+| 조준점 세로 ±4px 안에 있던 시간 | 55% | 87% |
+| 세로 평균 오차 | 4.3px | 2.1px |
+
+실제 게임이 아니라 시험 환경의 결과입니다. 공개된 게임 영상에서 잰 G3 반동 곡선을 가상의 Game PC가 화면으로 만들어 보내고, 추론부터 마우스 출력까지는 실제 프로그램이 처리했습니다. 발마다 ±20%, 연사마다 ±10%의 변동을 넣었습니다. 반동이 약하거나 매번 다른 총에서는 차이가 작습니다.
+
+```bash
+./profile.sh set aim_recoil_learn true apex   # 켜기. 감도를 잰 프로필에서만 동작
+```
 
 ## 마우스 감도 측정
 

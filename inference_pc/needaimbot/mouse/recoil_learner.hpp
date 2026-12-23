@@ -19,7 +19,8 @@
 // Only ever moves down, and only while a target is being tracked.
 //
 // Its moves are added after the controller and not reported to it: the controller
-// then sees recoil that has simply become smaller. Memory only, gone on exit.
+// then sees recoil that has simply become smaller. recoil_store.hpp keeps the
+// patterns between runs.
 //
 // step() must be called once per completed frame, in order, from one thread.
 // summary() may be called from any thread.
@@ -29,6 +30,9 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <string>
+#include <string_view>
 #include <vector>
 
 class RecoilLearner {
@@ -93,6 +97,66 @@ public:
         return {static_cast<int>(s >> 16), static_cast<int>((s >> 8) & 0xff), static_cast<int>(s & 0xff)};
     }
 
+    // Patterns worth keeping, oldest first; empty if nothing was learned since the
+    // start or none qualifies. serialize() and restore() must not overlap step().
+    std::string serialize() const {
+        if (!learned_) return {};
+        std::vector<const Pattern*> keep;
+        for (const Pattern& p : patterns_) {
+            const bool repeated = *std::max_element(p.seen.begin(), p.seen.end()) >= kMinSavedSprays;
+            if (repeated && Pattern::ratio(p.climbXY, p.climbXX) >= kMinSavedClimb) keep.push_back(&p);
+        }
+        if (keep.empty()) return {};
+        std::sort(keep.begin(), keep.end(), [](const Pattern* a, const Pattern* b) { return a->lastUse < b->lastUse; });
+        SavedHeader header;
+        header.count = static_cast<uint32_t>(keep.size());
+        std::string out(reinterpret_cast<const char*>(&header), sizeof(header));
+        for (const Pattern* p : keep) {
+            SavedPattern s{{p->climbXY, p->climbXX, p->shapeXY, p->shapeXX}, p->slope, p->seen};
+            for (int k = 0; k < kBins; ++k) {
+                if (s.seen[k] < 2) { s.seen[k] = 0; s.slope[k] = 0.0f; }  // seen once: not confirmed
+            }
+            out.append(reinterpret_cast<const char*>(&s), sizeof(s));
+        }
+        return out;
+    }
+
+    // Replaces the patterns with saved ones. False, and nothing changed, if the
+    // data does not fit this version or holds impossible values.
+    bool restore(std::string_view data) {
+        SavedHeader header;
+        const SavedHeader expected;
+        if (data.size() < sizeof(header)) return false;
+        std::memcpy(&header, data.data(), sizeof(header));
+        if (header.magic != expected.magic || header.version != expected.version || header.bins != expected.bins ||
+            header.count == 0 || header.count > static_cast<uint32_t>(kMaxPatterns) ||
+            data.size() != sizeof(header) + header.count * sizeof(SavedPattern)) return false;
+        std::vector<Pattern> loaded(header.count);
+        for (uint32_t i = 0; i < header.count; ++i) {
+            SavedPattern s;
+            std::memcpy(&s, data.data() + sizeof(header) + i * sizeof(s), sizeof(s));
+            for (const float v : s.sums) if (!(std::fabs(v) < 1e6f)) return false;
+            for (const float v : s.slope) if (!(std::fabs(v) <= kMaxSlope)) return false;
+            Pattern& p = loaded[i];
+            p.slope = s.slope;
+            p.seen = s.seen;
+            // Half weight: the game may have been patched, new sprays decide soon.
+            p.climbXY = 0.5f * s.sums[0];
+            p.climbXX = 0.5f * s.sums[1];
+            p.shapeXY = 0.5f * s.sums[2];
+            p.shapeXX = 0.5f * s.sums[3];
+            p.lastUse = i + 1;
+        }
+        patterns_ = std::move(loaded);
+        patterns_.reserve(kMaxPatterns);
+        for (Pattern& p : patterns_) updateFeed(p);
+        useClock_ = header.count;
+        lastPattern_ = selected_ = -1;  // which gun is in hand is not known yet
+        active_ = learned_ = false;
+        summary_.store(static_cast<uint32_t>(patterns_.size()) << 16, std::memory_order_relaxed);
+        return true;
+    }
+
 private:
     static constexpr double kBinUs = 1e6 / 240.0;
     static constexpr int kBins = 960;               // 4 s, longer than a magazine
@@ -115,6 +179,11 @@ private:
     static constexpr float kNewPatternError = 0.7f; // unexplained share that makes a new gun
     static constexpr float kSwitchMargin = 0.9f;
     static constexpr float kConfidenceMemory = 0.6f;
+    // Trust in a pattern seen once, so that the second spray already uses it. Half
+    // the weight of a real comparison: a bad first spray is forgotten quickly.
+    static constexpr float kFirstClimb = 0.8f, kFirstShape = 0.4f, kFirstWeight = 0.5f;
+    static constexpr int kMinSavedSprays = 3;
+    static constexpr float kMinSavedClimb = 0.3f;
 
     using Series = std::array<float, kBins>;
     using Mask = std::array<uint8_t, kBins>;
@@ -134,6 +203,17 @@ private:
         float climbGain() const { return ratio(climbXY, climbXX) * (0.5f + 0.5f * shapeGain()); }
     };
     struct Move { int64_t us; double px; };
+
+    // On disk. The slopes are screen px per bin: they do not depend on the mouse
+    // sensitivity or the capture size.
+    struct SavedHeader { uint32_t magic = 0x4C435252u, version = 1, bins = kBins, count = 0; };  // "RRCL"
+    struct SavedPattern { std::array<float, 4> sums; Series slope; std::array<uint16_t, kBins> seen; };
+    static_assert(sizeof(SavedPattern) == 16 + 6 * kBins, "no padding in the file format");
+
+public:
+    static constexpr size_t kMaxSavedBytes = sizeof(SavedHeader) + kMaxPatterns * sizeof(SavedPattern);
+
+private:
 
     void landOldest() {
         ownPx_ += inflight_[0].px;
@@ -273,9 +353,11 @@ private:
         }
         if (valid < kMinScoreBins) return;
         int j = selected_;
+        bool first = false;
         if (valid >= kMinLearnBins) {
             j = closestPattern(n);
             if (j < 0) {
+                first = true;
                 if (static_cast<int>(patterns_.size()) < kMaxPatterns) {
                     patterns_.emplace_back();
                     j = static_cast<int>(patterns_.size()) - 1;
@@ -297,16 +379,41 @@ private:
             }
             p.lastUse = ++useClock_;
             lastPattern_ = j;
+            learned_ = true;
         }
-        const float climb = p.climbGain(), shape = p.shapeGain();
+        if (first) trustFirstSpray(p);
+        updateFeed(p);
+        summary_.store(static_cast<uint32_t>(patterns_.size()) << 16 | static_cast<uint32_t>(j + 1) << 8 |
+                           static_cast<uint32_t>(std::lround(100.0f * p.climbGain())),
+                       std::memory_order_relaxed);
+    }
+
+    // Splits the pattern into its steady climb (a_) and the rest, over seen bins (both_).
+    void splitPattern(const Pattern& p) {
         for (int k = 0; k < kBins; ++k) both_[k] = p.seen[k] > 0;
         smooth(p.slope, both_, kBins, kClimbHalf, a_);
+    }
+
+    void trustFirstSpray(Pattern& p) {
+        splitPattern(p);
+        float climb = 0.0f, shape = 0.0f;
+        for (int k = 0; k < kBins; ++k) {
+            if (!both_[k]) continue;
+            climb += a_[k] * a_[k];
+            shape += (p.slope[k] - a_[k]) * (p.slope[k] - a_[k]);
+        }
+        p.climbXX = kFirstWeight * climb;
+        p.climbXY = kFirstClimb * p.climbXX;
+        p.shapeXX = kFirstWeight * shape;
+        p.shapeXY = kFirstShape * p.shapeXX;
+    }
+
+    void updateFeed(Pattern& p) {
+        splitPattern(p);
+        const float climb = p.climbGain(), shape = p.shapeGain();
         for (int k = 0; k < kBins; ++k) {
             p.feed[k] = both_[k] ? climb * a_[k] + shape * (p.slope[k] - a_[k]) : 0.0f;
         }
-        summary_.store(static_cast<uint32_t>(patterns_.size()) << 16 | static_cast<uint32_t>(j + 1) << 8 |
-                           static_cast<uint32_t>(std::lround(100.0f * climb)),
-                       std::memory_order_relaxed);
     }
 
     // Pattern that explains this spray, or -1 if none does.
@@ -352,6 +459,7 @@ private:
     std::vector<Pattern> patterns_;
     int lastPattern_ = -1;
     uint64_t useClock_ = 0;
+    bool learned_ = false;  // since the start or the last restore
 
     int64_t lastUs_ = 0;
     bool wasFiring_ = false;

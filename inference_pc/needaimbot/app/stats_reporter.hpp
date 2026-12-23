@@ -133,6 +133,7 @@ public:
             const auto r = recoil_->summary();
             status << " recoil:";
             if (r.patterns == 0) status << "learning";
+            else if (r.active == 0) status << "ready(" << r.patterns << ")";  // loaded, not fired yet
             else status << r.confidencePct << "% gun" << r.active << "/" << r.patterns;
         }
 

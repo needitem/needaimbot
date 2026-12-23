@@ -10,6 +10,7 @@
                                        값 바꾸기 (생략하면 현재 프로필)
   ./profile.sh unset conf_threshold [apex]
                                        프로필에서 빼고 공통 값을 쓰기
+  ./profile.sh forget-recoil [apex]    배워서 저장해 둔 반동을 지우기 (프로그램을 끈 뒤에)
 
 설정 파일: inference_pc/build/bin/Release/simple_config.json
 """
@@ -19,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 CFG = os.environ.get("NEEDAIMBOT_CONFIG", os.path.join(ROOT, "inference_pc/build/bin/Release/simple_config.json"))
 AIM_DEF = os.path.join(ROOT, "inference_pc/needaimbot/cuda/aim_params.def")
 SENS = ("aim_px_per_count", "aim_hip_px_per_count")
-RESERVED = {"show", "scale", "use", "new", "set", "unset", "list"}
+RESERVED = {"show", "scale", "use", "new", "set", "unset", "list", "forget-recoil"}
 
 
 def load(path):
@@ -103,6 +104,13 @@ def main(a):
         name = pick(d, a[1] if len(a) == 2 else None)
         print(name)
         print(json.dumps(profiles(d)[name], indent=4, ensure_ascii=False))
+    elif cmd == "forget-recoil" and len(a) <= 2:
+        name = pick(d, a[1] if len(a) == 2 else None)
+        try:
+            os.remove(os.path.join(os.path.dirname(CFG), "recoil_%s.bin" % name))
+            print("%s: 저장된 반동을 지웠습니다." % name)
+        except FileNotFoundError:
+            print("%s: 저장된 반동이 없습니다." % name)
     elif (cmd == "set" and len(a) in (3, 4)) or (cmd == "unset" and len(a) in (2, 3)):
         n = 3 if cmd == "set" else 2
         name, key = pick(d, a[n] if len(a) > n else None), a[1]
