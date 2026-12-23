@@ -190,6 +190,7 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
         f.ads = controller::maskAds(ticket->buttonMaskAtSubmit);
         f.hasTarget = result.hasTarget != 0;
         f.classId = result.targetClassId;
+        f.centerX = 0.5f * (result.targetX1 + result.targetX2) * result.movementScaleX;
         f.top = result.targetY1 * result.movementScaleY;
         f.bottom = result.targetY2 * result.movementScaleY;
         f.viewHeight = static_cast<float>(ticket->height);

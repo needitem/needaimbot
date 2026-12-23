@@ -16,7 +16,13 @@
 //    Recoil that does not repeat drives them to 0 = plain controller.
 //  - up to kMaxPatterns guns are remembered. A spray starts on the last one used
 //    and switches once the first shots look more like another.
-// Only ever moves down, and only while a target is being tracked.
+//  - strong recoil that is not known yet is damped from the climb seen just now.
+//  - a target kicked out of view is fetched back and learning goes on from there.
+//  - without a target (lost mid-spray, or none from the start) nothing can correct
+//    the view, so the learned climb keeps being cancelled open loop, sized by what
+//    was seen of this spray. A gun is recognised by its kick on a target only, so
+//    with none in sight the last one used is assumed.
+// Only ever moves down, and only while an aim button is held.
 //
 // Its moves are added after the controller and not reported to it: the controller
 // then sees recoil that has simply become smaller. recoil_store.hpp keeps the
@@ -44,7 +50,8 @@ public:
         bool ads = false;         // right button (its own in-game sensitivity)
         bool hasTarget = false;
         int classId = -1;
-        float top = 0.0f;         // target box edges, screen px, + = down
+        float centerX = 0.0f;     // target box, screen px, + = right / down
+        float top = 0.0f;
         float bottom = 0.0f;
         float viewHeight = 0.0f;  // height of the captured area, screen px (0 = unknown)
         int controllerDy = 0;     // counts the controller sends for this frame
@@ -81,7 +88,10 @@ public:
                 finishSpray();
             } else {
                 if (f.hasTarget) observe(k);
-                if (f.firing) extra = feedForward(k, f.pxPerCount);
+                if (f.firing) {
+                    lastFired_ = k;
+                    extra = feedForward(k, f.pxPerCount);
+                }
             }
         }
         const double sentPx = f.aiming ? (f.controllerDy + extra) * static_cast<double>(f.pxPerCount) : 0.0;
@@ -173,7 +183,18 @@ private:
     static constexpr int kDoubtAfterBins = 40 + kDelayBins;
     static constexpr int kSlopeSpan = 6;
     static constexpr int kClimbHalf = 12;           // +-50 ms: steady climb vs single shots
-    static constexpr float kMaxSlope = 6.0f;        // px per bin
+    static constexpr float kMaxSlope = 64.0f;       // px per bin
+    // Largest step between two frames that is still the same target. A strong kick
+    // moves the view by 20 px in one frame, but hardly sideways.
+    static constexpr double kMaxStepPx = 12.0, kMaxKickPx = 40.0, kMaxStrongKickPx = 64.0, kMaxKickSidePx = 8.0;
+    // A kick can push the target out of the captured area altogether. It is then
+    // fetched back by the distance it went, and taken for the same target on return.
+    static constexpr int kMaxOutBins = 36;
+    static constexpr double kMaxOutPx = 260.0, kMaxOutSidePx = 16.0;
+    static constexpr float kFetchPerFrame = 24.0f;    // px
+    static constexpr float kStrongClimb = 1.5f;     // px per bin since the trigger was pulled
+    static constexpr int kShotBins = 21;            // about 700 rounds per minute
+    static constexpr int kMaxCounts = 100;          // per frame; the rest follows in the next ones
     static constexpr double kMaxOwedPx = 4.0;
     static constexpr float kLearnRate = 0.25f;
     static constexpr float kNewPatternError = 0.7f; // unexplained share that makes a new gun
@@ -182,6 +203,19 @@ private:
     // Trust in a pattern seen once, so that the second spray already uses it. Half
     // the weight of a real comparison: a bad first spray is forgotten quickly.
     static constexpr float kFirstClimb = 0.8f, kFirstShape = 0.4f, kFirstWeight = 0.5f;
+    // Strong recoil that is not known yet
+    static constexpr int kRecentBins = 24;
+    static constexpr float kTrustedGain = 0.65f;
+    static constexpr float kRecentShare = 0.5f, kStrongSlope = 0.8f;  // px per bin
+    // Without a target
+    static constexpr int kFallBins = 48;            // before a loss: may be a dying target falling
+    static constexpr int kMinOwnBins = 12;
+    static constexpr int kBlindTailBins = 240;      // how far past the known part to go on
+    static constexpr float kBlindTail = 0.7f;
+    static constexpr float kMaxOwnSlope = 10.0f;    // px per bin
+    static constexpr float kEdgeTop = 0.7f;         // of the view height: lost below this = pushed out of view
+    static constexpr float kBlindPriorPx = 25.0f;
+    static constexpr float kMaxBlindScale = 1.2f;
     static constexpr int kMinSavedSprays = 3;
     static constexpr float kMinSavedClimb = 0.3f;
 
@@ -191,6 +225,9 @@ private:
     struct Pattern {
         Series slope{};       // learned recoil, px per bin
         Series feed{};        // what is sent: slope weighted by the confidences
+        Series climbFeed{};   // the same without a target: only the steady climb
+        float tail = 0;       // climbFeed over its last 0.3 s
+        int end = 0;          // bins from here on were never seen
         std::array<uint16_t, kBins> seen{};
         // Regression sums of observed on predicted: overall climb / per-shot shape.
         float climbXY = 0, climbXX = 0, shapeXY = 0, shapeXX = 0;
@@ -240,6 +277,11 @@ private:
         if (fresh) boxHeight_ = height;
         else if (!cut) boxHeight_ += 0.2f * (height - boxHeight_);
         targetJumped_ = targetJumped_ || fresh;
+        // By the top edge: a close target reaches the bottom of the view even when aimed at.
+        atEdge_ = f.viewHeight > 0.0f && f.top > kEdgeTop * f.viewHeight;
+        targetX_ = f.centerX;
+        viewHeight_ = f.viewHeight;
+        top_ = f.top;
         targetY_ = cutTop == cutBottom ? 0.5f * (f.top + f.bottom)
                  : cutBottom           ? f.top + 0.5f * boxHeight_
                                        : f.bottom - 0.5f * boxHeight_;
@@ -249,7 +291,9 @@ private:
         active_ = true;
         startUs_ = f.captureUs;
         ads_ = f.ads;
-        releasedAt_ = lastSeen_ = -1;
+        releasedAt_ = lastSeen_ = lastFired_ = -1;
+        lastAtEdge_ = false;
+        blindSince_ = kNotBlind;
         fedTo_ = kDelayBins - 1;
         discontinuityAt_ = 0;
         carry_ = 0.0;
@@ -262,7 +306,9 @@ private:
 
     void observe(int k) {
         const double raw = targetY_ + ownPx_;
+        bool leaving = false;
         if (lastSeen_ < 0) {
+            startY_ = targetY_;
             offset_ = raw;
             path_[k] = 0.0f;
             discontinuityAt_ = k;
@@ -270,8 +316,18 @@ private:
             const int gap = k - lastSeen_;
             if (gap <= 0) return;  // two frames in one bin
             // Another target, or head <-> body: the step is not recoil.
-            const bool same = !targetJumped_ && gap <= kMaxMissBins &&
-                std::fabs(raw - lastRaw_) <= 12.0 + 4.0 * (gap - 1);
+            const double step = raw - lastRaw_;  // recoil moves the target down only
+            // More only for the first shot, or once this spray has shown strong recoil.
+            const bool strong = k <= kShotBins || path_[lastSeen_] > kStrongClimb * lastSeen_;
+            const bool kick = std::fabs(targetX_ - lastX_) <= kMaxKickSidePx * gap && step > 0.0 &&
+                step <= (strong ? kMaxStrongKickPx : kMaxKickPx);
+            const bool back = lastAtEdge_ && gap > 1 && gap <= kMaxOutBins && step > 0.0 && step <= kMaxOutPx &&
+                std::fabs(targetX_ - lastX_) <= kMaxOutSidePx;
+            const bool same = !targetJumped_ && (back || (gap <= kMaxMissBins && (kick || std::fabs(step) <= kMaxStepPx + 4.0 * (gap - 1))));
+            // Out of sight by the next frame at this speed: a sliver of it is not detected.
+            leaving = same && gap == 1 && viewHeight_ > 0.0f &&
+                2.0f * top_ - lastTop_ > viewHeight_ - 0.3f * std::min(boxHeight_, 40.0f);
+            if (targetJumped_) startY_ = targetY_;  // a box of another size is aimed at elsewhere
             if (!same) {
                 offset_ += raw - lastRaw_;
                 discontinuityAt_ = k;
@@ -285,6 +341,10 @@ private:
         known_[k] = known_[k] || lastSeen_ < 0;
         lastSeen_ = k;
         lastRaw_ = raw;
+        lastX_ = targetX_;
+        lastAtEdge_ = atEdge_ || leaving;
+        lastY_ = targetY_;
+        lastTop_ = top_;
         targetJumped_ = false;
         if (k - kSlopeSpan >= discontinuityAt_ && k - kSlopeSpan >= kDelayBins) scorePatterns(k);
     }
@@ -312,17 +372,78 @@ private:
         const int to = std::min(k + kDelayBins, kBins - 1);
         const int from = std::max(fedTo_ + 1, to - kMaxMissBins);
         fedTo_ = to;
-        if (selected_ < 0 || lastSeen_ < 0 || k - lastSeen_ > kMaxMissBins || !(pxPerCount > 0.0f)) return 0;
-        const Pattern& p = patterns_[selected_];
-        if (k > kDoubtAfterBins && p.score > zeroScore_) return 0;  // worse than assuming no recoil
+        if (!(pxPerCount > 0.0f)) return 0;
         double px = 0.0;
-        for (int i = from; i <= to; ++i) px += p.feed[i];
+        if (lastSeen_ < 0 || k - lastSeen_ > (lastAtEdge_ ? 0 : kMaxMissBins)) {
+            px = blindClimb(from, to);
+        } else {
+            blindSince_ = kNotBlind;
+            const Pattern* p = selected_ >= 0 ? &patterns_[selected_] : nullptr;
+            if (p && k > kDoubtAfterBins && p->score > zeroScore_) p = nullptr;  // worse than assuming no recoil
+            for (int i = from; p && i <= to; ++i) px += p->feed[i];
+            if (!p || p->climbGain() < kTrustedGain) px = std::max(px, recentClimb() * static_cast<double>(to - from + 1));
+        }
         // Never moves up, but owes the negative part: dropping it would add up
         // the noise of the pattern to a constant pull.
         const double counts = px / pxPerCount + carry_;
-        const int whole = std::max(0, static_cast<int>(counts));
-        carry_ = std::max(counts - whole, -kMaxOwedPx / pxPerCount);
+        const int whole = std::clamp(static_cast<int>(counts), 0, kMaxCounts);
+        carry_ = std::clamp(counts - whole, -kMaxOwedPx / pxPerCount, static_cast<double>(kMaxCounts));
         return whole;
+    }
+
+    // For a gun that is not known or not trusted yet: a strong climb outruns the
+    // controller and pushes the target out of view before anything is learned, so
+    // part of the climb seen just now is assumed to go on. 0 for weak recoil.
+    float recentClimb() const {
+        const int from = lastSeen_ - kRecentBins;
+        if (from < std::max(discontinuityAt_, kDelayBins)) return 0.0f;
+        const float slope = (path_[lastSeen_] - path_[from]) / kRecentBins;
+        return kRecentShare * std::clamp(slope - kStrongSlope, 0.0f, kMaxOwnSlope);
+    }
+
+    // Climb to cancel over [from, to] while no target is visible.
+    double blindClimb(int from, int to) {
+        if (blindSince_ != lastSeen_) startBlind();
+        const Pattern* p = blindPattern_ >= 0 ? &patterns_[blindPattern_] : nullptr;
+        const int end = (p ? p->end : lastSeen_ + 1) + kBlindTailBins;
+        double px = 0.0;
+        for (int i = from; i <= to && i < end; ++i) {
+            if (!p) px += kBlindTail * ownSlope_;
+            else px += blindScale_ * (p->seen[i] ? p->climbFeed[i] : kBlindTail * p->tail);
+        }
+        const float fetch = std::min(fetchPx_, kFetchPerFrame);
+        fetchPx_ -= fetch;
+        px += fetch;
+        return px;
+    }
+
+    // Once per loss: which gun, and how strong this spray was while it was seen.
+    void startBlind() {
+        blindSince_ = lastSeen_;
+        blindPattern_ = selected_;
+        if (blindPattern_ < 0) {  // just started: the gun used most recently
+            for (int j = 0; j < static_cast<int>(patterns_.size()); ++j) {
+                if (blindPattern_ < 0 || patterns_[j].lastUse > patterns_[blindPattern_].lastUse) blindPattern_ = j;
+            }
+        }
+        const Pattern* p = blindPattern_ >= 0 ? &patterns_[blindPattern_] : nullptr;
+        float climbed = 0.0f, predicted = 0.0f;
+        int bins = 0;
+        for (int k = 1; k <= lastSeen_ - (lastAtEdge_ ? 0 : kFallBins); ++k) {
+            if (!known_[k] || !known_[k - 1] || (p && !p->seen[k])) continue;
+            climbed += path_[k] - path_[k - 1];
+            if (p) predicted += p->slope[k];
+            ++bins;
+        }
+        blindScale_ = std::clamp((kBlindPriorPx + climbed) / (kBlindPriorPx + std::max(predicted, 0.0f)), 0.0f, kMaxBlindScale);
+        // Pushed out within a shot or two: that much per shot.
+        ownSlope_ = bins >= kMinOwnBins || lastAtEdge_ ? std::clamp(climbed / std::max(bins, lastAtEdge_ ? kShotBins : 1), 0.0f, kMaxOwnSlope) : 0.0f;
+        fetchPx_ = 0.0f;
+        if (lastAtEdge_) {
+            double coming = 0.0;
+            for (int i = 0; i < inflightCount_; ++i) coming += inflight_[i].px;
+            fetchPx_ = static_cast<float>(std::clamp(lastY_ - startY_ - coming, 0.0, 0.5 * viewHeight_));
+        }
     }
 
     // Centred moving average over the bins in `use`.
@@ -340,7 +461,10 @@ private:
     void finishSpray() {
         if (!active_) return;
         active_ = false;
-        const int n = lastSeen_ + 1;
+        // Lost while firing: the target may have been falling, which is not recoil. Not
+        // so if it left through the bottom edge: then the recoil itself pushed it out.
+        const bool lost = lastFired_ - lastSeen_ > kMaxMissBins && !lastAtEdge_;
+        const int n = std::max(0, lastSeen_ + 1 - (lost ? kFallBins : 0));
         Mask& use = use_;
         use.fill(0);
         int valid = 0;
@@ -381,6 +505,7 @@ private:
             lastPattern_ = j;
             learned_ = true;
         }
+        else lastPattern_ = j;  // a short burst can still show that the gun changed
         if (first) trustFirstSpray(p);
         updateFeed(p);
         summary_.store(static_cast<uint32_t>(patterns_.size()) << 16 | static_cast<uint32_t>(j + 1) << 8 |
@@ -410,10 +535,19 @@ private:
 
     void updateFeed(Pattern& p) {
         splitPattern(p);
-        const float climb = p.climbGain(), shape = p.shapeGain();
+        const float climb = p.climbGain(), shape = p.shapeGain(), steady = Pattern::ratio(p.climbXY, p.climbXX);
+        p.end = 0;
         for (int k = 0; k < kBins; ++k) {
             p.feed[k] = both_[k] ? climb * a_[k] + shape * (p.slope[k] - a_[k]) : 0.0f;
+            p.climbFeed[k] = both_[k] ? steady * a_[k] : 0.0f;
+            if (both_[k]) p.end = k + 1;
         }
+        float sum = 0.0f;
+        int count = 0;
+        for (int k = p.end - 1; k >= 0 && count < 72; --k) {
+            if (both_[k]) { sum += p.climbFeed[k]; ++count; }
+        }
+        p.tail = count >= 20 ? std::max(0.0f, sum / count) : 0.0f;
     }
 
     // Pattern that explains this spray, or -1 if none does.
@@ -469,15 +603,21 @@ private:
 
     int boxClass_ = -1;
     float boxHeight_ = 0.0f;  // of the whole target, also while it is cut
-    float targetY_ = 0.0f;
-    bool targetJumped_ = false;
+    float targetX_ = 0.0f, targetY_ = 0.0f;
+    bool targetJumped_ = false, atEdge_ = false;
 
     // Current spray
     bool active_ = false, ads_ = false;
     int64_t startUs_ = 0;
     int releasedAt_ = -1, lastSeen_ = -1, fedTo_ = 0, discontinuityAt_ = 0, selected_ = -1;
+    int lastFired_ = -1;
     float zeroScore_ = 0.0f;
+    static constexpr int kNotBlind = -2;
+    int blindSince_ = kNotBlind, blindPattern_ = -1;  // lastSeen_ when it began
+    float blindScale_ = 1.0f, ownSlope_ = 0.0f;
     double offset_ = 0.0, lastRaw_ = 0.0, carry_ = 0.0;
+    float lastX_ = 0.0f, lastY_ = 0.0f, startY_ = 0.0f, top_ = 0.0f, lastTop_ = 0.0f, viewHeight_ = 0.0f, fetchPx_ = 0.0f;
+    bool lastAtEdge_ = false;
     Series path_{};
     Mask known_{};
 
