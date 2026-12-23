@@ -13,7 +13,7 @@ struct Detection;  // Forward declaration
 // GPU State Structures
 
 // PTOS + 3-Model IMM controller state (GPU persistent):
-// 4-hypothesis Smith delay bank (D={0,1,2,3}), each running a 3-mode
+// Smith delay bank (D=0..5), each running a 3-mode
 // Interacting Multiple Model Kalman filter (Stationary / CV / Maneuver),
 // paired with a 2-DOF PTOS nonlinear gain curve and mode-gated zero-lag
 // velocity feedforward. CMA-ES optimised: test robust_score 0.9765
@@ -26,16 +26,19 @@ struct AimState {
     int prev_class = -1;
     float h_ema = 0.0f;
 
-    // In-flight move ring (OUTPUT px). Sized for the delay bank (D=0..3) plus
+    // In-flight move ring (OUTPUT px). Sized for the delay bank (D=0..5) plus
     // extra margin, so the full compensation window is covered.
     static constexpr int kInflightMax = 8;
     float inflight_x[kInflightMax] = {};
     float inflight_y[kInflightMax] = {};
     int inflight_head = 0;
 
-    // 4-hypothesis delay bank (D = {0, 1, 2, 3}), each with 3 IMM motion modes
+    // Delay bank (D = 0..5 frames), each with 3 IMM motion modes
     // (0 = Stationary, 1 = Constant Velocity, 2 = Maneuver/Reversal).
-    static constexpr int kBankSize = 4;
+    // The display delay is a time, so it spans more frames at a higher rate: 16 ms
+    // is 3 frames at 240 fps but 5 at 330, and a delay the bank does not reach
+    // makes the aim swing.
+    static constexpr int kBankSize = 6;
     static constexpr int kImmModes = 3;
     float bank_px[kBankSize][kImmModes] = {};
     float bank_py[kBankSize][kImmModes] = {};

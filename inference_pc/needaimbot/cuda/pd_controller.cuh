@@ -1,7 +1,7 @@
 #pragma once
 
 // GPU-side PTOS + 3-Model IMM aim controller:
-//   - 4-hypothesis Smith delay bank (D = {0, 1, 2, 3}, auto delay ID)
+//   - Smith delay bank (D = 0..5 frames, auto delay ID)
 //   - 3-Model Interacting Multiple Model (IMM) Kalman filter per hypothesis:
 //       Mode 0: Stationary (v = 0, ultra-low Q -> near-zero idle wobble)
 //       Mode 1: Constant Velocity (low Q -> clean strafe tracking)
@@ -16,7 +16,9 @@
 namespace gpa {
 
 // Delay-bank candidate dead-times (frames).
-__device__ constexpr int kBankD[] = {0, 1, 2, 3};
+__device__ constexpr int kBankD[] = {0, 1, 2, 3, 4, 5};
+static_assert(sizeof(kBankD) / sizeof(kBankD[0]) == AimState::kBankSize);
+static_assert(AimState::kBankSize - 1 <= AimState::kInflightMax);
 
 __device__ __forceinline__ void clampMaxStep(float& mx, float& my, float maxStep) {
     if (maxStep > 0.0f) {
@@ -360,7 +362,7 @@ __device__ __forceinline__ void computeAimMovement(
     const float zx = raw_center_x - screen_center_x - off_x;
     const float zy = raw_center_y - screen_center_y - off_y;
 
-    // --- 4-hypothesis Smith delay bank + 3-Model IMM update ---
+    // --- Smith delay bank + 3-Model IMM update ---
     if (fresh_track) {
         for (int h = 0; h < AimState::kBankSize; ++h) {
             float ix = 0.0f, iy = 0.0f;
