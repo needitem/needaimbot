@@ -20,10 +20,12 @@ struct RuntimeOptions {
     bool hasCollectAimDir = false;
     int collectAimMaxFrames = 2000;
     int collectAimIntervalMs = 200;
+    bool recordAim = false;  // --record-aim: every frame while aiming
     std::filesystem::path configPath;
     std::filesystem::path debugDir;
     std::filesystem::path collectCalibDir;
     std::filesystem::path collectAimDir;
+    bool logPlay = false;
     std::string measureSensPath;  // --measure-sens output file (empty = off)
 };
 
@@ -35,6 +37,8 @@ inline void printUsage(const char* exeName) {
               << "  --button-test        Print Makcu mouse button mask and exit with Ctrl+C\n"
               << "  --collect-calib DIR [N]  Save N received RGB frames to DIR for int8 calibration (default N=500)\n"
               << "  --measure-sens FILE  Record how far the view moves per mouse count (use tools/sens.py)\n"
+              << "  --log-play           Record target boxes and moves (numbers only) to calib_play.csv\n"
+              << "  --record-aim         Save every frame while aiming, for training (max 20000, about 1.5 GB)\n"
               << "  --collect-aim [DIR] [MAX] [MS]\n"
               << "                       Collect frames + YOLO pseudo-labels ONLY while aiming\n"
               << "                       (low-prio Core 0 background thread; default: datasets/aim_frames, MAX=2000, MS=200)\n";
@@ -49,6 +53,12 @@ inline bool parseRuntimeOptions(int argc, char* argv[], RuntimeOptions& options)
         const std::string arg = argv[i] ? argv[i] : "";
         if (arg == "--debug" || arg == "--debug-frame" || arg == "--debug-frames") {
             options.debugFrameDump = true;
+        } else if (arg == "--log-play") {
+            options.logPlay = true;
+        } else if (arg == "--record-aim") {
+            options.collectAim = options.recordAim = true;
+            options.collectAimMaxFrames = 20000;
+            options.collectAimIntervalMs = 0;
         } else if (arg == "--button-test") {
             options.buttonTest = true;
         } else if (arg == "--collect-calib") {

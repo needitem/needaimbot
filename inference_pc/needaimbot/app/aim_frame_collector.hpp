@@ -52,7 +52,7 @@ public:
                UDPCapture* udpCapture,
                int modelW, int modelH,
                int maxFrames = 2000,
-               int intervalMs = 200) {
+               int intervalMs = 200) {  // 0: every frame while aiming
         if (!udpCapture || maxFrames <= 0) return false;
         udpCapture_ = udpCapture;
         outputDir_ = outputDir;
@@ -61,7 +61,7 @@ public:
         modelW_ = (modelW > 0) ? static_cast<float>(modelW) : 320.0f;
         modelH_ = (modelH > 0) ? static_cast<float>(modelH) : 320.0f;
         maxFrames_ = maxFrames;
-        intervalNs_ = static_cast<int64_t>(std::max(50, intervalMs)) * 1000000LL;
+        intervalNs_ = static_cast<int64_t>(intervalMs <= 0 ? 0 : std::max(50, intervalMs)) * 1000000LL;
 
         std::error_code ec;
         std::filesystem::create_directories(imagesDir_, ec);
@@ -79,7 +79,10 @@ public:
         const bool writeHeader = !std::filesystem::exists(metaPath);
         metaFile_.open(metaPath, std::ios::out | std::ios::app);
         if (metaFile_.is_open() && writeHeader) {
-            metaFile_ << "filename,width,height,has_target,class_id,conf,x1,y1,x2,y2\n";
+            metaFile_ << "filename,width,height,has_target,class_id,conf,x1,y1,x2,y2";
+            // Timing, buttons and moves let consecutive frames be lined up later.
+            if (intervalNs_ == 0) metaFile_ << ",capture_us,buttons,dx,dy";
+            metaFile_ << "\n";
             metaFile_.flush();
         }
 
@@ -107,7 +110,9 @@ public:
                     unsigned int height,
                     uint8_t bytesPerPixel,
                     uint8_t pixelFormat,
-                    const gpa::InferenceResult& result) {
+                    const gpa::InferenceResult& result,
+                    uint64_t captureUs = 0, uint8_t buttons = 0,
+                    int movedX = 0, int movedY = 0) {
         if (!enabled_.load(std::memory_order_relaxed)) return false;
         if (bufferIndex < 0 || !pinnedData || width == 0 || height == 0) return false;
         if (bytesPerPixel != 3 && bytesPerPixel != 4) return false;
@@ -135,6 +140,10 @@ public:
         pending_.bytesPerPixel = bytesPerPixel;
         pending_.pixelFormat = pixelFormat;
         pending_.result = result;
+        pending_.captureUs = captureUs;
+        pending_.buttons = buttons;
+        pending_.movedX = movedX;
+        pending_.movedY = movedY;
 
         {
             std::lock_guard<std::mutex> lock(cvMutex_);
@@ -175,6 +184,9 @@ private:
         uint8_t bytesPerPixel = 4;
         uint8_t pixelFormat = UDP_PIXEL_FORMAT_BGRA;
         gpa::InferenceResult result{};
+        uint64_t captureUs = 0;
+        uint8_t buttons = 0;
+        int movedX = 0, movedY = 0;
     };
 
     int findNextIndex() const {
@@ -339,7 +351,12 @@ private:
                               << std::fixed << std::setprecision(4) << job.result.targetConf << ","
                               << std::setprecision(2)
                               << job.result.targetX1 << "," << job.result.targetY1 << ","
-                              << job.result.targetX2 << "," << job.result.targetY2 << "\n";
+                              << job.result.targetX2 << "," << job.result.targetY2;
+                    if (intervalNs_ == 0) {
+                        metaFile_ << "," << job.captureUs << "," << static_cast<int>(job.buttons)
+                                  << "," << job.movedX << "," << job.movedY;
+                    }
+                    metaFile_ << "\n";
                     if ((newCount % 20) == 0) {
                         metaFile_.flush();
                     }

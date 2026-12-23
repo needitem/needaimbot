@@ -298,6 +298,11 @@ sim(4블록×60): 같은 게인에서 **스텝 오버슈트 -34%**, 획득40 -1.
 fps 는 calib 만 켜도 나온다** — 플레이 검증이 perf 를 안 켜는 이유다(`calibration_log_enabled=true`).
 v3 까지는 `perf_stats_enabled` 하나가 둘 다 켰다. 측정할 땐 늘 둘 다 필요해서 구분할
 이유가 없었을 뿐이다.
+한 번만 기록할 때는 설정을 바꾸지 말고 `./needaimbot.sh <프로필> --log-play`로 켠다. 화면 없이 표적 상자·보낸 이동·버튼만
+`inference_pc/calib_play.csv`에 남기고(약 13분까지), 끌 때 저장한다. 다음 실행 때 덮어쓴다.
+
+`./needaimbot.sh <게임> --record-aim`은 조준하는 동안의 모든 화면(160x160)과 표적 상자, 버튼, 이동량을 `inference_pc/datasets/record/<게임>/<시각>/`에 저장한다. 모델 재학습용이며 한 번에 최대 20000장(약 1.5GB)이고 git에는 올라가지 않는다.
+
 | 키 | 기본 | 의미 |
 |---|---|---|
 | `perf_stats_enabled` | false | 파이프라인 단계 타이밍·지연 퍼센타일 → `perf_log_path`. **v4부터 calibration 로그와 무관.** |

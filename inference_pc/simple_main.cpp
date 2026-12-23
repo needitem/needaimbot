@@ -10,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <ctime>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -238,7 +239,9 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
             result.targetX2 - result.targetX1, result.targetY2 - result.targetY1,
             result.movement.dx, result.movement.dy + recoilDy,
             result.movementScaleX, result.movementScaleY,
-            g_injectCumX.load(std::memory_order_relaxed)});
+            g_injectCumX.load(std::memory_order_relaxed),
+            ticket->captureUnixMicros, ticket->buttonMaskAtSubmit, recoilDy, ticket->pxPerCount,
+            static_cast<uint8_t>(controllerMoves)});
     }
 
     if (controllerMoves) {
@@ -259,7 +262,10 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
         if (ctx->aimCollector->tryHandOff(ticket->bufferIndex, ticket->pinnedRgbData,
                                           ticket->width, ticket->height,
                                           ticket->bytesPerPixel, ticket->pixelFormat,
-                                          result)) {
+                                          result, ticket->captureUnixMicros,
+                                          ticket->buttonMaskAtSubmit,
+                                          controllerMoves ? result.movement.dx : 0,
+                                          (controllerMoves ? result.movement.dy : 0) + recoilDy)) {
             ticket->bufferIndex = -1;  // AimFrameCollector now owns ReleaseFrame()
         }
     }
@@ -491,6 +497,10 @@ int main(int argc, char* argv[]) {
     // resolves against the working directory, which needaimbot.sh sets to inference_pc/
     // - NOT the binary's directory. Prefer an absolute path so
     // the file does not land somewhere the analysis step is not looking.
+    if (runtimeOptions.logPlay) {
+        cfg.calibrationLogEnabled = true;
+        cfg.calibrationLogPath = "calib_play.csv";
+    }
     std::unique_ptr<CalibLogger> calibLogger;
     if (cfg.calibrationLogEnabled) {
         const std::string calibPath =
@@ -507,6 +517,14 @@ int main(int argc, char* argv[]) {
         std::filesystem::path collectDir;
         if (runtimeOptions.hasCollectAimDir) {
             collectDir = runtimeOptions.collectAimDir;
+        } else if (runtimeOptions.recordAim && repoRoot) {
+            // One new folder per run: frames of different runs must not be joined up.
+            char stamp[32] = "run";
+            const std::time_t now = std::time(nullptr);
+            std::tm local{};
+            if (localtime_r(&now, &local)) std::strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &local);
+            collectDir = *repoRoot / "inference_pc" / "datasets" / "record" /
+                         (cfg.activeProfile.empty() ? "default" : cfg.activeProfile) / stamp;
         } else if (repoRoot) {
             collectDir = *repoRoot / "inference_pc" / "datasets" / "aim_frames";
         } else {

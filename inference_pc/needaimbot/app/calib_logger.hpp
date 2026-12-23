@@ -30,6 +30,11 @@ struct CalibRec {
     int   emitDx, emitDy; // this frame's proposed mouse move (output counts)
     float mScaleX, mScaleY; // model-px error -> output-count scale (to undo ego)
     long long injX;       // cumulative step-response injection at this frame
+    uint64_t captureUs;   // game-PC capture time, 0 = unknown
+    uint8_t buttons;      // mouse button mask when the frame was submitted
+    int   recoilDy;       // part of emitDy that came from RecoilLearner
+    float pxPerCount;     // sensitivity the move was computed with
+    uint8_t sent;         // 1 = the controller's move was sent, 0 = recoilDy only
 };
 
 class CalibLogger {
@@ -57,12 +62,14 @@ public:
         dumped_ = true;
         std::ofstream f(path_);
         if (!f) { std::cerr << "[Calib] cannot open " << path_ << std::endl; return; }
-        f << "t_us,lat_us,aiming,hasTarget,classId,conf,cx,cy,w,h,emit_dx,emit_dy,mscale_x,mscale_y,inject_cum_x\n";
+        f << "t_us,lat_us,aiming,hasTarget,classId,conf,cx,cy,w,h,emit_dx,emit_dy,mscale_x,mscale_y,inject_cum_x,capture_us,buttons,recoil_dy,px_per_count,sent\n";
         for (const auto& r : recs_) {
             f << r.t_us << ',' << r.lat_us << ',' << int(r.aiming) << ',' << int(r.hasTarget)
               << ',' << r.classId << ',' << r.conf << ',' << r.cx << ',' << r.cy << ',' << r.w
               << ',' << r.h << ',' << r.emitDx << ',' << r.emitDy
-              << ',' << r.mScaleX << ',' << r.mScaleY << ',' << r.injX << '\n';
+              << ',' << r.mScaleX << ',' << r.mScaleY << ',' << r.injX
+              << ',' << r.captureUs << ',' << int(r.buttons) << ',' << r.recoilDy
+              << ',' << r.pxPerCount << ',' << int(r.sent) << '\n';
         }
         std::cout << "[Calib] wrote " << recs_.size() << " rows to " << path_ << std::endl;
     }
