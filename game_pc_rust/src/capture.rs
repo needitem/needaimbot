@@ -25,7 +25,8 @@ use crate::pixel::bgra_to_rgb;
 pub enum CaptureStatus {
     /// A new desktop frame was successfully captured.
     Captured,
-    /// `AcquireNextFrame` timed out (no new frame from the compositor).
+    /// `AcquireNextFrame` timed out, or only the mouse pointer changed (no new
+    /// frame from the compositor).
     Timeout,
     /// Desktop duplication access was lost (e.g. mode change); duplication has
     /// been re-created and the caller should retry.
@@ -273,6 +274,11 @@ impl SimpleCapture {
             Ok(d) => d,
             Err(_) => return false,
         };
+        // Let the small crop copy run ahead of queued game rendering when the GPU
+        // is saturated. Best effort: on failure the default priority stays.
+        if let Err(e) = unsafe { dxgi_device.SetGPUThreadPriority(7) } {
+            eprintln!("Warning: SetGPUThreadPriority failed ({e}); capture uses normal GPU priority");
+        }
         let adapter: IDXGIAdapter = match unsafe { dxgi_device.GetAdapter() } {
             Ok(a) => a,
             Err(_) => return false,
@@ -375,6 +381,16 @@ impl SimpleCapture {
                 return result;
             }
             result.hr = code.0;
+            return result;
+        }
+
+        // Only the mouse pointer changed; the picture is the one already sent.
+        // Reading it back would delay the next real frame and hand the inference
+        // PC the same image twice.
+        if frame_info.LastPresentTime == 0 && frame_info.AccumulatedFrames == 0 {
+            drop(resource);
+            let _ = unsafe { duplication.ReleaseFrame() };
+            result.status = CaptureStatus::Timeout;
             return result;
         }
 

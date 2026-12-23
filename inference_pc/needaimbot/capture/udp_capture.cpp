@@ -657,6 +657,7 @@ void UDPCapture::receiveThread() {
     static_assert((kCleanupPacketInterval & (kCleanupPacketInterval - 1)) == 0,
                   "kCleanupPacketInterval must be power-of-two");
     uint32_t packetsSinceCleanup = 0;
+    bool frameDone = false;  // set by processPacket when a frame was completed
     FrameFragments* cachedFrag = nullptr;
     uint32_t cachedFrameId = 0;
 
@@ -693,7 +694,7 @@ void UDPCapture::receiveThread() {
         }
     };
 
-    auto processPacket = [this, &cachedFrag, &cachedFrameId](
+    auto processPacket = [this, &cachedFrag, &cachedFrameId, &frameDone](
                              const uint8_t* packetData, int packetBytes,
                              std::chrono::steady_clock::time_point packetNow,
                              const sockaddr_in* fromAddr) {
@@ -924,6 +925,7 @@ void UDPCapture::receiveThread() {
             }
             releaseFragment(frag);
 
+            frameDone = true;
             // No locks are held at this point (publishAssembledBuffer releases
             // m_publishCvMutex before returning), so the callback can run inline.
             if (published && m_frameReadyCallback) {
@@ -954,6 +956,24 @@ void UDPCapture::receiveThread() {
 
     uint64_t spinIdleCount = 0;
     int prevBatchCount = 0;
+    // Busy-spin pacing under realtime scheduling only. A SCHED_FIFO thread that
+    // never sleeps is parked by the kernel for 50ms of every second
+    // (sched_rt_runtime_us), so it gives the core up on purpose where nothing can
+    // arrive: right after a frame, for a quarter of the shortest recent frame gap.
+    // With no traffic at all it blocks. Normal (CFS) threads are not throttled and
+    // keep spinning: there the pause only costs ~10us (measured 2026-12-23).
+    int schedPolicy = SCHED_OTHER;
+    sched_param schedParam{};
+    pthread_getschedparam(pthread_self(), &schedPolicy, &schedParam);
+    const bool paceSpin = m_busySpin && (schedPolicy == SCHED_FIFO || schedPolicy == SCHED_RR);
+    using SpinClock = std::chrono::steady_clock;
+    constexpr auto kSpinIdleLimit = std::chrono::milliseconds(50);
+    constexpr auto kMaxNap = std::chrono::microseconds(4000);
+    std::array<SpinClock::duration, 4> frameGaps{};  // zero = unknown: no nap yet
+    size_t frameGapPos = 0;
+    SpinClock::time_point lastFrameAt{};
+    SpinClock::time_point lastPacketAt = SpinClock::now();
+    bool spinIdle = false;
     while (m_running.load(std::memory_order_relaxed)) {
         // Only reset entries that the previous recvmmsg() actually populated.
         // In busy-spin idle iterations prevBatchCount == 0, avoiding 32 struct
@@ -969,16 +989,18 @@ void UDPCapture::receiveThread() {
         // IRQ -> scheduler wakeup on each frame's first packet (see SetBusySpin).
         const int batchCount = recvmmsg(
             m_recvSocket, batchMsgs.data(), kRecvBatchPackets,
-            m_busySpin ? MSG_DONTWAIT : MSG_WAITFORONE, nullptr);
+            m_busySpin && !spinIdle ? MSG_DONTWAIT : MSG_WAITFORONE, nullptr);
         if (batchCount <= 0) {
             int err = errno;
             if (err == ETIMEDOUT || err == EWOULDBLOCK || err == EAGAIN) {
-                if (m_busySpin) {
+                if (m_busySpin && !spinIdle) {
                     // Spinning: the socket-timeout path never fires, so stale
-                    // cleanup piggybacks on a coarse spin counter (~every 16k
+                    // cleanup piggybacks on a coarse spin counter (~every 1k
                     // yields, well under the fragment stale window).
-                    if (((++spinIdleCount) & 0x3FFFu) == 0) {
-                        cleanupStaleFragments(std::chrono::steady_clock::now());
+                    if (((++spinIdleCount) & 0x3FFu) == 0) {
+                        const auto now = SpinClock::now();
+                        cleanupStaleFragments(now);
+                        spinIdle = paceSpin && now - lastPacketAt > kSpinIdleLimit;
                     }
 #if defined(__aarch64__)
                     asm volatile("yield");
@@ -996,6 +1018,9 @@ void UDPCapture::receiveThread() {
 
         prevBatchCount = batchCount;
         const auto batchNow = std::chrono::steady_clock::now();
+        lastPacketAt = batchNow;
+        spinIdle = false;
+        frameDone = false;
         for (int i = 0; i < batchCount; ++i) {
             if (((++packetsSinceCleanup) & (kCleanupPacketInterval - 1)) == 0) {
                 cleanupStaleFragments(batchNow);
@@ -1004,6 +1029,15 @@ void UDPCapture::receiveThread() {
                           static_cast<int>(batchMsgs[static_cast<size_t>(i)].msg_len),
                           batchNow,
                           &batchFromAddr[static_cast<size_t>(i)]);
+        }
+        if (paceSpin && frameDone) {
+            frameGaps[frameGapPos++ % frameGaps.size()] = batchNow - lastFrameAt;
+            lastFrameAt = batchNow;
+            // Counted from the frame's arrival, so the submit above is included.
+            const auto nap = std::min<SpinClock::duration>(
+                *std::min_element(frameGaps.begin(), frameGaps.end()) / 4, kMaxNap);
+            const auto left = batchNow + nap - SpinClock::now();
+            if (left > SpinClock::duration::zero()) std::this_thread::sleep_for(left);
         }
     }
 }

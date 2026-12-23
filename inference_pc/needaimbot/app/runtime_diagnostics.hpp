@@ -21,7 +21,6 @@
 #include <sys/resource.h>
 #include <cerrno>
 #include <cstring>
-#include <fstream>
 #endif
 
 inline int64_t elapsedUs(std::chrono::steady_clock::time_point begin,
@@ -86,20 +85,11 @@ inline bool applyRealtimeHint(const char* threadName, int priorityOffsetFromMax,
 #endif
 }
 
-#ifdef __linux__
-// Reads a single integer from a /proc file; false if missing or unparsable.
-inline bool readProcLongLong(const char* path, long long& out) {
-    std::ifstream f(path);
-    return static_cast<bool>(f >> out);
-}
-#endif
-
 // One-shot startup report of whether realtime scheduling is really in effect.
 // Every pipeline thread requests RT the same way with the same credentials, so
 // the main thread's result stands for all of them: one warning per process.
 // Silence is how "realtime_threads_enabled: true" ran as plain CFS unnoticed.
-inline void reportRealtimeStatus(bool rtRequested, bool rtGranted, bool busySpinReceive,
-                                 int rtError = 0) {
+inline void reportRealtimeStatus(bool rtRequested, bool rtGranted, int rtError = 0) {
 #ifdef __linux__
     if (!rtRequested) return;
 
@@ -114,29 +104,8 @@ inline void reportRealtimeStatus(bool rtRequested, bool rtGranted, bool busySpin
                   << std::strerror(rtError) << ", RLIMIT_RTPRIO=" << rtprio << ").\n"
                   << "*** ALL pipeline threads are running as normal-priority (CFS) threads.\n"
                   << "*** Remedy: grant CAP_SYS_NICE (sudo setcap cap_sys_nice+ep <binary>) or an rtprio\n"
-                  << "*** rlimit (sudo prlimit --rtprio=99 --pid $$ in the launching shell, before starting).\n"
-                  << "*** Read the RT-throttling caveat in CONFIG_REFERENCE.md first. ***"
+                  << "*** rlimit (sudo prlimit --rtprio=99 --pid $$ in the launching shell, before starting). ***"
                   << std::endl;
-        return;
-    }
-
-    // A SCHED_FIFO thread that never sleeps (busy-spin receive) hits the kernel's
-    // RT bandwidth limit and is parked for (period - runtime) of every period:
-    // a periodic multi-ms receive stall, worse than running on plain CFS.
-    long long runtimeUs = 0;
-    long long periodUs = 0;
-    if (busySpinReceive &&
-        readProcLongLong("/proc/sys/kernel/sched_rt_runtime_us", runtimeUs) &&
-        readProcLongLong("/proc/sys/kernel/sched_rt_period_us", periodUs) &&
-        runtimeUs >= 0 && periodUs > 0 && runtimeUs < periodUs) {
-        const double stallMs = static_cast<double>(periodUs - runtimeUs) / 1000.0;
-        const double periodMs = static_cast<double>(periodUs) / 1000.0;
-        std::cerr << "\n*** Realtime threads ON with udp_busy_spin: the spinning SCHED_FIFO receive thread\n"
-                  << "*** will be RT-throttled (sched_rt_runtime_us=" << runtimeUs
-                  << ", sched_rt_period_us=" << periodUs << ") -> ~" << stallMs
-                  << " ms receive stall every " << periodMs << " ms.\n"
-                  << "*** Fix: sudo sysctl -w kernel.sched_rt_runtime_us=-1, or set udp_busy_spin: false.\n"
-                  << "*** See CONFIG_REFERENCE.md (realtime_threads_enabled). ***" << std::endl;
         return;
     }
 
@@ -144,7 +113,6 @@ inline void reportRealtimeStatus(bool rtRequested, bool rtGranted, bool busySpin
 #else
     (void)rtRequested;
     (void)rtGranted;
-    (void)busySpinReceive;
     (void)rtError;
 #endif
 }

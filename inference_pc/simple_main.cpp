@@ -352,7 +352,7 @@ int main(int argc, char* argv[]) {
         if (cfg.realtimeThreadsEnabled) {
             rtGranted = applyRealtimeHint("simple-main", 4, &rtError);
         }
-        reportRealtimeStatus(cfg.realtimeThreadsEnabled, rtGranted, cfg.udpBusySpin, rtError);
+        reportRealtimeStatus(cfg.realtimeThreadsEnabled, rtGranted, rtError);
     }
     if (cfg.cpuAffinityEnabled) {
         pinThreadToCore(cfg.affinityCoreMain);
