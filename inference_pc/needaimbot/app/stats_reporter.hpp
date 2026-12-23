@@ -28,6 +28,7 @@
 #include "../capture/udp_capture.h"
 #include "../mouse/MakcuConnection.h"
 #include "../mouse/controller.h"     // button masks, MouseController
+#include "../mouse/recoil_learner.hpp"
 
 // One stat window's submit-side counters, snapshotted (and reset) by main()
 // under submitMutex.
@@ -49,7 +50,8 @@ public:
     StatsReporter(const Config& cfg, TimePoint windowStart,
                   UDPCapture& udpCapture, gpa::SimpleInference& inference,
                   controller::MouseController& movementController,
-                  MakcuConnection& makcu, PerfLogWriter& perfLog)
+                  MakcuConnection& makcu, PerfLogWriter& perfLog,
+                  const RecoilLearner* recoil = nullptr)
         : cfg_(cfg)
         , intervalMs_(std::clamp(cfg.perfStatsIntervalMs, 250, 10000))
         , udpCapture_(udpCapture)
@@ -57,6 +59,7 @@ public:
         , movementController_(movementController)
         , makcu_(makcu)
         , perfLog_(perfLog)
+        , recoil_(recoil)
         , lastStatTime_(windowStart)
         , lastUdpReceived_(udpCapture.GetReceivedFrameCount())
         , lastUdpDropped_(udpCapture.GetDroppedFrameCount())
@@ -125,6 +128,13 @@ public:
                << " aim:" << (aimActive ? "ON" : "OFF")
                << " shoot:" << (shootActive ? "ON" : "OFF")
                << " drop:" << udpDroppedDelta;
+        if (recoil_) {
+            // Confidence of the pattern used last, and which of the known guns it is.
+            const auto r = recoil_->summary();
+            status << " recoil:";
+            if (r.patterns == 0) status << "learning";
+            else status << r.confidencePct << "% gun" << r.active << "/" << r.patterns;
+        }
 
         // Perf log: the full per-window metric set (avg/max + percentiles +
         // optional stage breakdown), one timestamped line per window.
@@ -209,6 +219,7 @@ private:
     controller::MouseController& movementController_;
     MakcuConnection& makcu_;
     PerfLogWriter& perfLog_;
+    const RecoilLearner* recoil_;
 
     TimePoint lastStatTime_;
     uint64_t lastUdpReceived_;

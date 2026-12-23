@@ -69,7 +69,8 @@
             "shoot_offset_x": 0.0,
             "shoot_offset_y": 0.0,
             "aim_px_per_count": 0.7026,
-            "aim_hip_px_per_count": 0.6281
+            "aim_hip_px_per_count": 0.6281,
+            "aim_recoil_learn": true
         }
     }
 }

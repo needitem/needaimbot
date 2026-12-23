@@ -33,6 +33,9 @@ public:
     // False until a sensitivity is configured. The extra frame of prediction
     // (lead) overshoots when the loop gain is unknown, so it stays off until then.
     bool sens_measured = false;
+    // Learn each gun's vertical recoil while playing and cancel it in advance
+    // (recoil_learner.hpp). Host side only; needs a measured sensitivity.
+    bool recoil_learn = false;
 
     static constexpr float kIouStickinessThreshold = 0.3f;
 
@@ -59,10 +62,13 @@ public:
         return (ads || hip_px_per_count <= 0.0f) ? px_per_count : hip_px_per_count;
     }
 
+    bool recoilLearnActive() const { return recoil_learn && sens_measured; }
+
     static bool isKey(const std::string& k) {
 #define AIM_PARAM(name, type, def, key, desc) if (k == key) return true;
 #include "aim_params.def"
-        return k == "aim_y_scale" || k == "aim_hip_px_per_count";
+        return k == "aim_y_scale" || k == "aim_hip_px_per_count" ||
+               k == "aim_recoil_learn";
     }
 
     void load(const nlohmann::json& j) {
@@ -92,6 +98,8 @@ public:
             }
         }
 
+        if (j.contains("aim_recoil_learn")) recoil_learn = j["aim_recoil_learn"].get<bool>();
+
         if (j.contains("aim_y_scale")) {
             aim_y_scale = std::clamp(j["aim_y_scale"].get<float>(), 0.0f, 4.0f);
         }
@@ -103,6 +111,7 @@ public:
 #define AIM_PARAM(name, type, def, key, desc) if (name != def) j[key] = name;
 #include "aim_params.def"
         j["aim_y_scale"] = aim_y_scale;
+        if (recoil_learn) j["aim_recoil_learn"] = true;
         if (sens_measured) {
             j["aim_px_per_count"] = px_per_count;
             j["aim_hip_px_per_count"] = hip_px_per_count;
@@ -137,6 +146,9 @@ public:
 #include "aim_params.def"
         std::cout << (any ? "" : " none") << std::endl;
         std::cout << "[Config] Vertical assist scale: " << aim_y_scale << std::endl;
+        std::cout << "[Config] Recoil learning: "
+                  << (recoilLearnActive() ? "ON" : recoil_learn ? "OFF (measure the sensitivity first)" : "OFF")
+                  << std::endl;
     }
 };
 

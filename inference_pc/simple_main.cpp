@@ -26,6 +26,7 @@
 #include "needaimbot/mouse/MakcuConnection.h"
 #include "needaimbot/mouse/controller.h"
 #include "needaimbot/mouse/pd_controller.hpp"
+#include "needaimbot/mouse/recoil_learner.hpp"
 #include "needaimbot/app/engine_locator.hpp"
 #include "needaimbot/app/runtime_options.hpp"
 #include "needaimbot/app/config.hpp"
@@ -69,6 +70,10 @@ struct CallbackContext {
     // Optional aim-active frame collector (nullptr = off). Not owned; lives in main().
     AimFrameCollector* aimCollector = nullptr;
 
+    // Recoil feed-forward (nullptr = off). Not owned; lives in main(). Only the
+    // completion worker steps it.
+    RecoilLearner* recoil = nullptr;
+
     void initFromConfig(const Config& cfg) {
         forceAimOn = cfg.forceAimOn;
         perfStatsEnabled = cfg.perfStatsEnabled;
@@ -84,6 +89,8 @@ struct CallbackTicket {
     uint8_t bytesPerPixel = 4;
     uint8_t pixelFormat = UDP_PIXEL_FORMAT_BGRA;
     bool aimingAtSubmit = false;
+    uint8_t buttonMaskAtSubmit = 0;
+    float pxPerCount = 1.0f;         // sensitivity this frame's move was computed with
     Clock::time_point submitTime{};
     uint64_t captureUnixMicros = 0;  // game-PC capture wall time, for E2E latency
     std::atomic<bool> busy{false};
@@ -170,6 +177,26 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
     // compensation would then subtract motion that never happened.
     const bool emitMove = (result.outputEnabled != 0);
 
+    const bool controllerMoves = emitMove && result.hasTarget;
+    int recoilDy = 0;
+    if (ctx->recoil) {
+        RecoilLearner::Frame f;
+        f.captureUs = ticket->captureUnixMicros != 0
+            ? static_cast<int64_t>(ticket->captureUnixMicros)
+            : std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count();
+        f.aiming = ticket->aimingAtSubmit;
+        f.firing = controller::maskShooting(ticket->buttonMaskAtSubmit);
+        f.ads = controller::maskAds(ticket->buttonMaskAtSubmit);
+        f.hasTarget = result.hasTarget != 0;
+        f.classId = result.targetClassId;
+        f.top = result.targetY1 * result.movementScaleY;
+        f.bottom = result.targetY2 * result.movementScaleY;
+        f.viewHeight = static_cast<float>(ticket->height);
+        f.controllerDy = controllerMoves ? result.movement.dy : 0;
+        f.pxPerCount = ticket->pxPerCount;
+        recoilDy = ctx->recoil->step(f);
+    }
+
     // Calibration: log the raw detection BEFORE the aim/target early-returns, so
     // a stationary-target capture with aim OFF still records every frame.
     if (ctx->calib) {
@@ -183,16 +210,19 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
             result.targetClassId, result.targetConf,
             0.5f * (result.targetX1 + result.targetX2), 0.5f * (result.targetY1 + result.targetY2),
             result.targetX2 - result.targetX1, result.targetY2 - result.targetY1,
-            result.movement.dx, result.movement.dy,
+            result.movement.dx, result.movement.dy + recoilDy,
             result.movementScaleX, result.movementScaleY,
             g_injectCumX.load(std::memory_order_relaxed)});
     }
 
-    if (emitMove && result.hasTarget) {
+    if (controllerMoves) {
         // Inference is done - hand the result off to the controller, which
         // decides how to turn it into physical mouse motion. (The static shoot-
         // offset aim-shift lives in the GPU controller's error term, not here.)
-        ctx->controller->submitAimMovement(result.movement.dx, result.movement.dy);
+        ctx->controller->submitAimMovement(result.movement.dx, result.movement.dy + recoilDy);
+    } else if (recoilDy != 0) {
+        // The target was missed for a frame or two mid-spray; the gun still kicks.
+        ctx->controller->submitAimMovement(0, recoilDy);
     }
 
     // Optional aim-active frame collection: runs strictly AFTER submitAimMovement()
@@ -402,6 +432,12 @@ int main(int argc, char* argv[]) {
     callbackCtx.controller = &movementController;
     callbackCtx.initFromConfig(cfg);  // Cache config values (lock-free)
 
+    std::unique_ptr<RecoilLearner> recoilLearner;
+    if (cfg.pd.recoilLearnActive()) {
+        recoilLearner = std::make_unique<RecoilLearner>();
+        callbackCtx.recoil = recoilLearner.get();
+    }
+
     // Calibration logger (opt-in). Owns the record buffer; dumps CSV on exit.
     // Its own switch (calibration_log_enabled) - a play session wants the detection
     // trace without the pipeline timing, and measurement wants both.
@@ -543,7 +579,7 @@ int main(int argc, char* argv[]) {
     uint32_t nextCreditMinFrameId = 0;
     PerfWindowStats perfWindow;
     StatsReporter statsReporter(cfg, statsWindowStart, udpCapture, inference,
-                                movementController, makcu, perfLog);
+                                movementController, makcu, perfLog, recoilLearner.get());
     bool graphCaptureFailedForShape = false;
     unsigned int failedGraphW = 0;
     unsigned int failedGraphH = 0;
@@ -860,6 +896,8 @@ int main(int argc, char* argv[]) {
         ticket->bytesPerPixel = bytesPerPixel;
         ticket->pixelFormat = pixelFormat;
         ticket->aimingAtSubmit = aiming;
+        ticket->buttonMaskAtSubmit = frameButtonMask;
+        ticket->pxPerCount = frameAimConfig.px_per_count;
 
         // GPU CALLBACK API: Queue inference, callback fires when GPU completes.
         // No cudaStreamSynchronize - mouse movement happens in callback thread.
