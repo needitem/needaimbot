@@ -12,7 +12,7 @@ mod stats;
 mod udp;
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::{fence, AtomicBool, AtomicI32, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -106,6 +106,44 @@ fn set_high_priority_class() {
 
 #[cfg(not(target_os = "windows"))]
 fn set_high_priority_class() {}
+
+/// Opt out of Windows 11 power throttling. While the game covers this console,
+/// Windows may otherwise ignore the 1ms timer request and run the process at a
+/// power-saving clock.
+#[cfg(target_os = "windows")]
+fn disable_power_throttling() {
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, ProcessPowerThrottling, SetProcessInformation,
+        PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
+    };
+    let set = |control_mask: u32| {
+        // StateMask 0 = the controlled throttles are off.
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: control_mask,
+            StateMask: 0,
+        };
+        unsafe {
+            SetProcessInformation(
+                GetCurrentProcess(),
+                ProcessPowerThrottling,
+                &state as *const _ as *const std::ffi::c_void,
+                std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+            )
+            .is_ok()
+        }
+    };
+    // Fallback: older Windows only knows the first one and rejects unknown bits.
+    if !set(PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION)
+        && !set(PROCESS_POWER_THROTTLING_EXECUTION_SPEED)
+    {
+        eprintln!("Warning: could not opt out of Windows power throttling");
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn disable_power_throttling() {}
 
 // ---------------------------------------------------------------------------
 // Temporary High Performance power plan (restored on exit / Ctrl-C / close)
@@ -468,6 +506,7 @@ fn main() {
         eprintln!("Warning: failed to enable 1ms timer resolution");
     }
     set_high_priority_class();
+    disable_power_throttling();
 
     // ---- Shared state ----
     let latest_frame = Arc::new(LatestFrameSlot::new());
@@ -508,16 +547,24 @@ fn main() {
     let credit_min_id = Arc::clone(&min_credit_frame_id);
     let credit_stats = Arc::clone(&stats);
     let credit_latest = Arc::clone(&latest_frame);
+    let credit_has_deferred = Arc::clone(&has_deferred_frame);
     let credit_thread = std::thread::Builder::new()
         .name("udp-credit".into())
         .spawn(move || {
             apply_windows_realtime_hint(Some("udp-credit"), 1);
             while RUNNING.load(Ordering::Relaxed) {
                 let notify = || {
-                    // Brief lock synchronizes credit visibility with sender_thread's
-                    // wait_timeout_while predicate to prevent lost wakeups.
-                    drop(credit_latest.data.lock());
-                    credit_latest.cv.notify_one();
+                    // The sender only has work while a frame is deferred; waking it
+                    // for every credit costs the game a thread switch per frame. The
+                    // fence pairs with the one after a frame is deferred: either this
+                    // sees the frame, or the sender sees the credit.
+                    fence(Ordering::SeqCst);
+                    if credit_has_deferred.load(Ordering::Acquire) {
+                        // Brief lock synchronizes credit visibility with
+                        // wait_sendable's predicate to prevent lost wakeups.
+                        drop(credit_latest.data.lock());
+                        credit_latest.cv.notify_one();
+                    }
                 };
                 let mut got_any = false;
                 while read_frame_credit(
@@ -530,9 +577,9 @@ fn main() {
                     got_any = true;
                 }
                 if !got_any {
-                    // Block in select() up to 1ms so incoming credits and
-                    // clock-sync pings wake immediately instead of sleeping 1ms.
-                    wait_socket_readable(&credit_socket, 1);
+                    // Block in select(): credits and clock-sync pings wake it at
+                    // once, the timeout only bounds how late a shutdown is seen.
+                    wait_socket_readable(&credit_socket, 50);
                 }
             }
         })
@@ -556,37 +603,13 @@ fn main() {
 
             while RUNNING.load(Ordering::Relaxed) {
                 // Wait for a new frame + credit (or recovery timeout).
-                // wait_timeout_while checks the predicate BEFORE sleeping, so
-                // an already-ready frame + credit sends immediately without a
-                // spurious 1ms sleep.
-                {
-                    let (lock, wait) = send_latest
-                        .cv
-                        .wait_timeout_while(
-                            send_latest.data.lock().unwrap(),
-                            Duration::from_millis(1),
-                            |state| {
-                                let has_new_frame =
-                                    state.has_frame && state.sequence != last_sent_sequence;
-                                if !has_new_frame {
-                                    return !state.stopped;
-                                }
-                                if send_frame_credits.load(Ordering::Acquire) > 0 {
-                                    return false;
-                                }
-                                let now_us = program_start.elapsed().as_micros() as i64;
-                                now_us - send_last_attempt_us.load(Ordering::Acquire)
-                                    < credit_recovery_us
-                            },
-                        )
-                        .unwrap();
-
-                    if lock.stopped && !lock.has_frame {
-                        break;
-                    }
-                    if wait.timed_out() {
-                        continue;
-                    }
+                if !send_latest.wait_sendable(last_sent_sequence, || {
+                    send_frame_credits.load(Ordering::Acquire) > 0
+                        || program_start.elapsed().as_micros() as i64
+                            - send_last_attempt_us.load(Ordering::Acquire)
+                            >= credit_recovery_us
+                }) {
+                    continue;
                 }
 
                 let mut fid_guard = send_frame_id_thr.lock().unwrap();
@@ -679,6 +702,20 @@ fn main() {
         })
         .expect("failed to spawn sender thread");
 
+    // Status line. On its own thread: console output can block for milliseconds, or
+    // for as long as text is selected in the window, and must not hold up capture.
+    // Not joined at exit for the same reason.
+    {
+        let stats = Arc::clone(&stats);
+        let _ = std::thread::Builder::new().name("stats".into()).spawn(move || {
+            let mut stats_start = Instant::now();
+            while RUNNING.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(1001));
+                stats_start = print_stats_line(&stats, stats_start, max_payload);
+            }
+        });
+    }
+
     // ---- 12. Main capture loop ----
     // When TargetFPS >= monitor refresh rate, DDA `AcquireNextFrame` is already
     // paced by monitor presents: do not run an extra software sleep cap (which
@@ -689,7 +726,6 @@ fn main() {
     let min_capture_interval =
         Duration::from_micros((1_000_000.0 / config.target_fps as f64) as u64);
     let mut last_capture_time = Instant::now() - min_capture_interval;
-    let mut stats_start = Instant::now();
     let mut frame_data: Vec<u8> = Vec::new();
 
     // 0 would busy-spin, so clamp to at least 1ms.
@@ -809,6 +845,7 @@ fn main() {
                     lock.has_frame = true;
                     lock.sequence += 1;
                     has_deferred_frame.store(true, Ordering::Release);
+                    fence(Ordering::SeqCst); // see the credit thread's notify
                 }
                 latest_frame.cv.notify_one();
             }
@@ -830,9 +867,6 @@ fn main() {
                 CaptureStatus::Captured => {}
             }
         }
-
-        // Print stats if >= 1 second elapsed.
-        stats_start = print_stats_line(&stats, stats_start, max_payload);
     }
 
     // ---- Graceful shutdown ----
