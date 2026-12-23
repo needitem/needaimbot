@@ -29,6 +29,7 @@
 #include "../mouse/MakcuConnection.h"
 #include "../mouse/controller.h"     // button masks, MouseController
 #include "../mouse/recoil_learner.hpp"
+#include "../mouse/sens_tracker.hpp"
 
 // One stat window's submit-side counters, snapshotted (and reset) by main()
 // under submitMutex.
@@ -51,7 +52,8 @@ public:
                   UDPCapture& udpCapture, gpa::SimpleInference& inference,
                   controller::MouseController& movementController,
                   MakcuConnection& makcu, PerfLogWriter& perfLog,
-                  const RecoilLearner* recoil = nullptr)
+                  const RecoilLearner* recoil = nullptr,
+                  const SensTracker* sens = nullptr)
         : cfg_(cfg)
         , intervalMs_(std::clamp(cfg.perfStatsIntervalMs, 250, 10000))
         , udpCapture_(udpCapture)
@@ -60,6 +62,7 @@ public:
         , makcu_(makcu)
         , perfLog_(perfLog)
         , recoil_(recoil)
+        , sens_(sens)
         , lastStatTime_(windowStart)
         , lastUdpReceived_(udpCapture.GetReceivedFrameCount())
         , lastUdpDropped_(udpCapture.GetDroppedFrameCount())
@@ -135,6 +138,12 @@ public:
             if (r.patterns == 0) status << "learning";
             else if (r.active == 0) status << "ready(" << r.patterns << ")";  // loaded, not fired yet
             else status << r.confidencePct << "% gun" << r.active << "/" << r.patterns;
+        }
+
+        if (sens_) {
+            // How far the real sensitivity is above the measured one: scoped / hip.
+            status << std::setprecision(2) << " sens:x" << sens_->scale(true) << "/x" << sens_->scale(false)
+                   << std::setprecision(1);
         }
 
         // Perf log: the full per-window metric set (avg/max + percentiles +
@@ -221,6 +230,7 @@ private:
     MakcuConnection& makcu_;
     PerfLogWriter& perfLog_;
     const RecoilLearner* recoil_;
+    const SensTracker* sens_;
 
     TimePoint lastStatTime_;
     uint64_t lastUdpReceived_;

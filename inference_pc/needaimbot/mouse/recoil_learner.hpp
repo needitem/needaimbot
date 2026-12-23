@@ -107,25 +107,22 @@ public:
         return {static_cast<int>(s >> 16), static_cast<int>((s >> 8) & 0xff), static_cast<int>(s & 0xff)};
     }
 
-    // Patterns worth keeping, oldest first; empty if nothing was learned since the
-    // start or none qualifies. serialize() and restore() must not overlap step().
+    // Whether any spray was learned since the start or the last restore.
+    bool learned() const { return learned_; }
+
+    // All patterns, oldest first; empty if nothing was learned. Doubtful ones are
+    // kept too: their low confidence is saved with them and limits their use.
+    // serialize() and restore() must not overlap step().
     std::string serialize() const {
         if (!learned_) return {};
         std::vector<const Pattern*> keep;
-        for (const Pattern& p : patterns_) {
-            const bool repeated = *std::max_element(p.seen.begin(), p.seen.end()) >= kMinSavedSprays;
-            if (repeated && Pattern::ratio(p.climbXY, p.climbXX) >= kMinSavedClimb) keep.push_back(&p);
-        }
-        if (keep.empty()) return {};
+        for (const Pattern& p : patterns_) keep.push_back(&p);
         std::sort(keep.begin(), keep.end(), [](const Pattern* a, const Pattern* b) { return a->lastUse < b->lastUse; });
         SavedHeader header;
         header.count = static_cast<uint32_t>(keep.size());
         std::string out(reinterpret_cast<const char*>(&header), sizeof(header));
         for (const Pattern* p : keep) {
-            SavedPattern s{{p->climbXY, p->climbXX, p->shapeXY, p->shapeXX}, p->slope, p->seen};
-            for (int k = 0; k < kBins; ++k) {
-                if (s.seen[k] < 2) { s.seen[k] = 0; s.slope[k] = 0.0f; }  // seen once: not confirmed
-            }
+            const SavedPattern s{{p->climbXY, p->climbXX, p->shapeXY, p->shapeXX}, p->slope, p->seen};
             out.append(reinterpret_cast<const char*>(&s), sizeof(s));
         }
         return out;
@@ -198,6 +195,9 @@ private:
     static constexpr double kMaxOwedPx = 4.0;
     static constexpr float kLearnRate = 0.25f;
     static constexpr float kNewPatternError = 0.7f; // unexplained share that makes a new gun
+    // Detection noise, (px per bin)^2. Without it the sprays of a weak gun differ more
+    // than its recoil is strong, and every spray is taken for a new gun.
+    static constexpr float kSlopeNoise = 0.05f;
     static constexpr float kSwitchMargin = 0.9f;
     static constexpr float kConfidenceMemory = 0.6f;
     // Trust in a pattern seen once, so that the second spray already uses it. Half
@@ -216,8 +216,6 @@ private:
     static constexpr float kEdgeTop = 0.7f;         // of the view height: lost below this = pushed out of view
     static constexpr float kBlindPriorPx = 25.0f;
     static constexpr float kMaxBlindScale = 1.2f;
-    static constexpr int kMinSavedSprays = 3;
-    static constexpr float kMinSavedClimb = 0.3f;
 
     using Series = std::array<float, kBins>;
     using Mask = std::array<uint8_t, kBins>;
@@ -562,7 +560,7 @@ private:
             for (int k = 0; k < n; ++k) {
                 if (!use_[k] || !p.seen[k]) continue;
                 error += (a_[k] - b_[k]) * (a_[k] - b_[k]);
-                total += a_[k] * a_[k];
+                total += a_[k] * a_[k] + kSlopeNoise;
             }
             if (total > 1e-6f && error / total < bestError) { bestError = error / total; best = j; }
         }

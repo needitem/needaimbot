@@ -28,6 +28,7 @@
 #include "needaimbot/mouse/pd_controller.hpp"
 #include "needaimbot/mouse/recoil_learner.hpp"
 #include "needaimbot/mouse/recoil_store.hpp"
+#include "needaimbot/mouse/sens_tracker.hpp"
 #include "needaimbot/app/engine_locator.hpp"
 #include "needaimbot/app/runtime_options.hpp"
 #include "needaimbot/app/config.hpp"
@@ -75,6 +76,9 @@ struct CallbackContext {
     // completion worker steps it.
     RecoilLearner* recoil = nullptr;
 
+    // Real sensitivity against the measured one (nullptr = off). Same ownership.
+    SensTracker* sens = nullptr;
+
     void initFromConfig(const Config& cfg) {
         forceAimOn = cfg.forceAimOn;
         perfStatsEnabled = cfg.perfStatsEnabled;
@@ -92,6 +96,7 @@ struct CallbackTicket {
     bool aimingAtSubmit = false;
     uint8_t buttonMaskAtSubmit = 0;
     float pxPerCount = 1.0f;         // sensitivity this frame's move was computed with
+    float measuredPxPerCount = 1.0f; // the same without SensTracker's factor
     Clock::time_point submitTime{};
     uint64_t captureUnixMicros = 0;  // game-PC capture wall time, for E2E latency
     std::atomic<bool> busy{false};
@@ -197,6 +202,25 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
         f.controllerDy = controllerMoves ? result.movement.dy : 0;
         f.pxPerCount = ticket->pxPerCount;
         recoilDy = ctx->recoil->step(f);
+    }
+
+    if (ctx->sens && ticket->captureUnixMicros != 0) {
+        const float right = static_cast<float>(ticket->width), bottom = static_cast<float>(ticket->height);
+        const float x1 = result.targetX1 * result.movementScaleX, x2 = result.targetX2 * result.movementScaleX;
+        const float y1 = result.targetY1 * result.movementScaleY, y2 = result.targetY2 * result.movementScaleY;
+        SensTracker::Frame f;
+        f.captureUs = static_cast<int64_t>(ticket->captureUnixMicros);
+        // The centre of a box cut off by the edge does not move with the target.
+        f.valid = controllerMoves && x1 > 1.0f && y1 > 1.0f && x2 < right - 1.0f && y2 < bottom - 1.0f;
+        f.ads = controller::maskAds(ticket->buttonMaskAtSubmit);
+        f.firing = controller::maskShooting(ticket->buttonMaskAtSubmit);
+        f.classId = result.targetClassId;
+        f.x = 0.5f * (x1 + x2);
+        f.y = 0.5f * (y1 + y2);
+        f.dx = controllerMoves ? result.movement.dx : 0;
+        f.dy = (controllerMoves ? result.movement.dy : 0) + recoilDy;
+        f.measuredPx = ticket->measuredPxPerCount;
+        ctx->sens->step(f);
     }
 
     // Calibration: log the raw detection BEFORE the aim/target early-returns, so
@@ -435,6 +459,11 @@ int main(int argc, char* argv[]) {
     callbackCtx.controller = &movementController;
     callbackCtx.initFromConfig(cfg);  // Cache config values (lock-free)
 
+    std::unique_ptr<SensTracker> sensTracker;
+    if (cfg.pd.sensAdaptActive()) {
+        sensTracker = std::make_unique<SensTracker>();
+        callbackCtx.sens = sensTracker.get();
+    }
     std::unique_ptr<RecoilLearner> recoilLearner;
     std::filesystem::path recoilPath;
     if (cfg.pd.recoilLearnActive()) {
@@ -596,7 +625,7 @@ int main(int argc, char* argv[]) {
     uint32_t nextCreditMinFrameId = 0;
     PerfWindowStats perfWindow;
     StatsReporter statsReporter(cfg, statsWindowStart, udpCapture, inference,
-                                movementController, makcu, perfLog, recoilLearner.get());
+                                movementController, makcu, perfLog, recoilLearner.get(), sensTracker.get());
     bool graphCaptureFailedForShape = false;
     unsigned int failedGraphW = 0;
     unsigned int failedGraphH = 0;
@@ -824,7 +853,9 @@ int main(int argc, char* argv[]) {
         // and echoed back in the result so the callback emits on exactly these
         // frames.
         frameAimConfig.aim_output_enabled = aiming ? 1.0f : 0.0f;
-        frameAimConfig.px_per_count = cfg.pd.pxPerCount(controller::maskAds(frameButtonMask));
+        const bool frameAds = controller::maskAds(frameButtonMask);
+        const float measuredPxPerCount = cfg.pd.pxPerCount(frameAds);
+        frameAimConfig.px_per_count = measuredPxPerCount * (sensTracker ? sensTracker->scale(frameAds) : 1.0f);
         // --- Per-frame dead-time compensation ---
         // inflight_comp subtracts the moves emitted but not yet visible in this
         // measurement, and deadtime_frames says HOW MANY frames' worth. That was a
@@ -915,6 +946,7 @@ int main(int argc, char* argv[]) {
         ticket->aimingAtSubmit = aiming;
         ticket->buttonMaskAtSubmit = frameButtonMask;
         ticket->pxPerCount = frameAimConfig.px_per_count;
+        ticket->measuredPxPerCount = measuredPxPerCount;
 
         // GPU CALLBACK API: Queue inference, callback fires when GPU completes.
         // No cudaStreamSynchronize - mouse movement happens in callback thread.
@@ -1245,8 +1277,16 @@ int main(int argc, char* argv[]) {
     movementController.stop();
 
     // Only after the drain above: no callback can be inside step() any more.
-    if (recoilLearner && !recoilPath.empty() && recoil_store::save(recoilPath, *recoilLearner)) {
-        std::cout << "[Recoil] Saved to " << recoilPath.string() << std::endl;
+    if (recoilLearner && !recoilPath.empty()) {
+        if (!recoilLearner->learned()) {
+            std::cout << "\n[Recoil] Nothing new learned, file unchanged. Learning needs 0.2 s or more of"
+                         " fire at a detected target with an aim button held." << std::endl;
+        } else if (recoil_store::save(recoilPath, *recoilLearner)) {
+            std::cout << "\n[Recoil] Saved " << recoilLearner->summary().patterns << " pattern(s) to "
+                      << recoilPath.string() << std::endl;
+        } else {
+            std::cerr << "\n[Recoil] Could not write " << recoilPath.string() << std::endl;
+        }
     }
 
     return 0;

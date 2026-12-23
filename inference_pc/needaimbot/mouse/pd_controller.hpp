@@ -36,6 +36,8 @@ public:
     // Learn each gun's vertical recoil while playing and cancel it in advance
     // (recoil_learner.hpp). Host side only; needs a measured sensitivity.
     bool recoil_learn = false;
+    // Follow the real sensitivity from the measured one while playing (sens_tracker.hpp).
+    bool sens_adapt = false;
 
     static constexpr float kIouStickinessThreshold = 0.3f;
 
@@ -63,12 +65,13 @@ public:
     }
 
     bool recoilLearnActive() const { return recoil_learn && sens_measured; }
+    bool sensAdaptActive() const { return sens_adapt && sens_measured; }
 
     static bool isKey(const std::string& k) {
 #define AIM_PARAM(name, type, def, key, desc) if (k == key) return true;
 #include "aim_params.def"
         return k == "aim_y_scale" || k == "aim_hip_px_per_count" ||
-               k == "aim_recoil_learn";
+               k == "aim_recoil_learn" || k == "aim_sens_adapt";
     }
 
     void load(const nlohmann::json& j) {
@@ -99,6 +102,7 @@ public:
         }
 
         if (j.contains("aim_recoil_learn")) recoil_learn = j["aim_recoil_learn"].get<bool>();
+        if (j.contains("aim_sens_adapt")) sens_adapt = j["aim_sens_adapt"].get<bool>();
 
         if (j.contains("aim_y_scale")) {
             aim_y_scale = std::clamp(j["aim_y_scale"].get<float>(), 0.0f, 4.0f);
@@ -112,6 +116,7 @@ public:
 #include "aim_params.def"
         j["aim_y_scale"] = aim_y_scale;
         if (recoil_learn) j["aim_recoil_learn"] = true;
+        if (sens_adapt) j["aim_sens_adapt"] = true;
         if (sens_measured) {
             j["aim_px_per_count"] = px_per_count;
             j["aim_hip_px_per_count"] = hip_px_per_count;
@@ -148,6 +153,9 @@ public:
         std::cout << "[Config] Vertical assist scale: " << aim_y_scale << std::endl;
         std::cout << "[Config] Recoil learning: "
                   << (recoilLearnActive() ? "ON" : recoil_learn ? "OFF (measure the sensitivity first)" : "OFF")
+                  << std::endl;
+        std::cout << "[Config] Sensitivity tracking: "
+                  << (sensAdaptActive() ? "ON" : sens_adapt ? "OFF (measure the sensitivity first)" : "OFF")
                   << std::endl;
     }
 };

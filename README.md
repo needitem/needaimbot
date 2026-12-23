@@ -117,6 +117,7 @@ cargo build --release
 | `aim_lead` | 움직이는 표적을 앞서 가는 정도. 조준이 좌우로 떨리면 `0.5`로 낮춰 보세요 |
 | `aim_max_step` | 한 번에 움직이는 최대량. 가까이서 빠른 표적을 놓치면 `20`으로 올려 보세요 |
 | `aim_recoil_learn` | 반동 보정 켜기(`true`) / 끄기(`false`) |
+| `aim_sens_adapt` | 조준경을 바꿔 감도가 커져도 자동으로 맞추기(`true`) / 끄기(`false`) |
 
 나머지 설정은 [설정 설명서](inference_pc/CONFIG_REFERENCE.md)에 있습니다.
 
