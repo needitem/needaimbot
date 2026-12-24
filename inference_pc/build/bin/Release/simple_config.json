@@ -57,7 +57,7 @@
             "aim_px_per_count": 0.5893
         },
         "deltaforce": {
-            "engine_path": "engines/sunxds_0.8.3_deltaforce_ft_v4_claude_320_fp16in_opt5.engine",
+            "engine_path": "engines/sunxds_0.8.3_deltaforce_ft_v5_claude_320_fp16in_opt5.engine",
             "conf_threshold": 0.25,
             "head_aim_point": 0.601,
             "body_aim_point": 0.15,
