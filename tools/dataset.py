@@ -207,6 +207,85 @@ class Detector:
         return np.array(found).reshape(-1, 6)
 
 
+# ---------------------------------------------------------------- scope reticle
+class Reticles:
+    """Erases the round reticle of a scope before a picture is labelled.
+
+    Models take the ring for a part of the person when it touches the head, and stretch the box up to it
+    (by 11-15 px of 160 in the 2026-12-24 recording). Only the copy used for labelling is changed.
+    Other reticle shapes are not found.
+    """
+    ANGLES = np.arange(48) * 2 * np.pi / 48
+    SURE, LIKELY = 0.8, 0.55  # on its own / where this recording usually has its ring
+
+    def __init__(self, pictures):
+        """`pictures`: a sample of the recording, to learn where its ring usually is."""
+        self.grid, self.usual = {}, None
+        with ThreadPoolExecutor(4) as ex:
+            found = np.array(list(ex.map(self.find, pictures))).reshape(-1, 4)
+        sure = found[found[:, 3] > self.SURE]
+        if len(sure) >= max(3, 0.05 * len(found)):
+            self.usual = np.median(sure[:, :3], 0)
+
+    def find(self, im):
+        """x, y, radius and score (0 to 1.1) of the best thin bright circle around the middle."""
+        g = np.asarray(im, np.float32).max(2)  # reticles are often pure red or green
+        h, w = g.shape
+        u = min(h, w) / 160
+        ca, sa = np.cos(self.ANGLES), np.sin(self.ANGLES)
+        if (h, w) not in self.grid:
+            c = np.arange(-14, 14.1) * u
+            x, y, r = (v.reshape(-1, 1).astype(np.float32)
+                       for v in np.meshgrid(c + w / 2, c + h / 2, np.arange(7, 20) * u, indexing="ij"))
+            at = lambda q: (np.clip(np.rint(y + q * sa[::2]), 0, h - 1).astype(np.int32) * w
+                            + np.clip(np.rint(x + q * ca[::2]), 0, w - 1).astype(np.int32))
+            self.grid[h, w] = np.c_[x, y, r], at(r), at(r - 2.5 * u), at(r + 2.5 * u)
+        place, on, inside, outside = self.grid[h, w]
+        v = g.ravel()
+        d = v[on] - np.maximum(v[inside], v[outside])
+        rough = (d > 6).mean(1) + np.clip(d, 0, 40).mean(1) / 400
+
+        def sample(x, y):
+            x, y = np.clip(x, 0, w - 1.001), np.clip(y, 0, h - 1.001)
+            i, j = x.astype(int), y.astype(int)
+            fx, fy = x - i, y - j
+            return ((g[j, i] * (1 - fx) + g[j, i + 1] * fx) * (1 - fy) + (g[j + 1, i] * (1 - fx) + g[j + 1, i + 1] * fx) * fy)
+
+        best = (0.0, 0.0, 0.0, 0.0)
+        e = np.arange(-1, 1.1, 0.5) * u
+        shift = np.stack(np.meshgrid(e, e, e, indexing="ij"), -1).reshape(-1, 3)
+        for k in np.argsort(-rough)[:3]:
+            q = place[k] + shift
+            ring = lambda dr: sample(q[:, :1] + (q[:, 2:] + dr) * ca, q[:, 1:2] + (q[:, 2:] + dr) * sa)
+            d = ring(0) - np.maximum(ring(-2.5 * u), ring(2.5 * u))
+            s = (d > 10).mean(1) + np.clip(d, 0, 40).mean(1) / 400
+            if s.max() > best[3]:
+                best = (*(float(a) for a in q[s.argmax()]), float(s.max()))
+        return best
+
+    def erase(self, im):
+        """The picture without the ring, its four ticks and centre dot, and whether there was one."""
+        if self.usual is None:
+            return im, False
+        w, h = im.size
+        u = min(w, h) / 160
+        x, y, r, score = self.find(im)
+        off = np.hypot(x - self.usual[0], y - self.usual[1])
+        if abs(r - self.usual[2]) > 1.6 * u or score < (self.LIKELY if off < 8 * u else self.SURE):
+            return im, False
+        gy, gx = np.mgrid[0:h, 0:w]
+        dx, dy = np.abs(gx - x), np.abs(gy - y)
+        far = np.hypot(dx, dy)
+        hole = (np.abs(far - r) < 3.2 * u) | (far < 2.5 * u) | \
+            ((np.minimum(dx, dy) < 2.5 * u) & (far > r - 4 * u) & (far < r + 7 * u))
+        a = np.asarray(im, np.float32).copy()
+        a[hole] = a[(far < r + 9 * u) & ~hole].mean(0)
+        for _ in range(60):  # let the surroundings flow in
+            p = np.pad(a, ((1, 1), (1, 1), (0, 0)), "edge")
+            a[hole] = ((p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:]) / 4)[hole]
+        return Image.fromarray(np.clip(a + 0.5, 0, 255).astype(np.uint8)), True
+
+
 def blobs(mask):
     """`mask` without the pieces smaller than 3% of it (specks); an arm cut off by a strap stays."""
     parent, runs, last = [], [], []
@@ -296,12 +375,12 @@ class Outliner:
         return [{"cls": b["cls"], "xyxy": [round(float(v), 1) for v in q]} for b, q in zip(labels, new)], far
 
 
-def outline(rec, frames):
+def outline(rec, frames, reticles):
     fit, done = Outliner(), 0
     print("[dataset] 몸 상자를 윤곽에 맞추는 중 (SAM)...", flush=True)
 
     def one(name):
-        return name, fit(load_image(rec, name + ".bmp"), frames[name]["boxes"])
+        return name, fit(reticles.erase(load_image(rec, name + ".bmp"))[0], frames[name]["boxes"])
 
     with ThreadPoolExecutor(3) as ex:
         for name, (boxes, far) in ex.map(one, frames):
@@ -350,12 +429,16 @@ def prepare(rec, limit, sam=True):
     detect = Detector(path)
     print(f"[dataset] {len(chosen)}장 선택. {os.path.basename(path)} 로 모든 표적을 찾는 중...", flush=True)
 
-    cache = {}
+    reticles = Reticles([load_image(rec, rows[i]["filename"]) for i in chosen])
+    cache, erased = {}, set()
 
     def look(i):
         if i not in cache:
             try:
-                cache[i] = detect(load_image(rec, rows[i]["filename"]))
+                im, was = reticles.erase(load_image(rec, rows[i]["filename"]))
+                cache[i] = detect(im)
+                if was:
+                    erased.add(i)
             except OSError:
                 cache[i] = None
         return cache[i]
@@ -378,8 +461,10 @@ def prepare(rec, limit, sam=True):
         if n % 25 == 0 or n == len(chosen):
             print(f"\r[dataset] {n}/{len(chosen)}", end="", flush=True)
     print()
+    if reticles.usual is not None:
+        print(f"[dataset] 원형 십자선이 있는 {len(erased & set(chosen))}장은 십자선을 지운 사본으로 상자를 맞춥니다. 저장하는 그림은 원본입니다.")
     if sam and os.path.isfile(os.path.join(SAM, "vision_encoder.onnx")):
-        outline(rec, frames)
+        outline(rec, frames, reticles)
     elif sam:
         print(f"[dataset] SAM 모델이 없어 몸 상자를 보정하지 않습니다: {SAM}")
     # Doubtful ones first, each part in the order it was recorded.
