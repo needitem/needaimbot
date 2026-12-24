@@ -47,10 +47,6 @@ inference_pc/debug/
 inference_pc/measure/
 inference_pc/datasets/
 
-# ── inference_pc calibration captures (raw session data) ──
-calib.csv
-inference_pc/calib.csv
-inference_pc/calib_*.csv
 
 # ── Runtime perf logs ──
 perf_stats*.log

@@ -84,8 +84,8 @@ struct InferenceResult {
     float targetConf;           // 4 bytes: confidence
     int targetClassId;          // 4 bytes: class ID
     // Model-input px -> output px scale that pd_controller's own movement_scale
-    // used this frame. Only the calibration logger reads it (calib.csv records
-    // moves in both spaces); the controller itself needs nothing from here.
+    // used this frame. The host uses it to put target boxes in
+    // output px (recoil learning, sensitivity tracking).
     float movementScaleX, movementScaleY;  // 8 bytes
     // Echo of AimConfig::aim_output_enabled for the frame that produced this
     // result. The host emits the move if and only if this is non-zero, so the

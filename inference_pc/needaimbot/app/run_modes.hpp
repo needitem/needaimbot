@@ -20,7 +20,7 @@
 #include "../mouse/MakcuConnection.h"
 #include "../mouse/controller.h"   // button masks
 #include "../capture/udp_capture.h"
-#include "calib_logger.hpp"        // StepFrameRecorder
+#include "step_frame_recorder.hpp"
 
 inline int runButtonTest(Config& cfg) {
     std::cout << "[ButtonTest] Opening Makcu at " << cfg.makcuPort
@@ -185,7 +185,9 @@ inline int runMeasureSens(Config& cfg, const std::string& outPath) {
             if (fid != lastFid) {
                 lastFid = fid;
                 lastFrame = now;
-                recorder.onFrame(injected, controller::maskAds(mask), px, w, h, bpp);
+                const auto age = std::chrono::duration_cast<std::chrono::microseconds>(now - lastStep).count();
+                recorder.onFrame(injected, static_cast<uint32_t>(std::clamp<int64_t>(age, 0, UINT32_MAX)),
+                                 controller::maskAds(mask), px, w, h, bpp);
             }
             if (bi >= 0) cap.ReleaseFrame(bi);
         }

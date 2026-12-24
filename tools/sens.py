@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""인게임 마우스 감도를 재서 게임 프로필에 저장한다.
+"""인게임 마우스 감도를 재서 게임 프로필에 저장한다. 이동이 화면에 보이기까지의 지연도 알려준다.
 
 맨 앞에 프로필 이름을 적을 수 있다 (예: ./measure_sens.sh apex show). 생략하면 현재 프로필.
 
@@ -26,10 +26,12 @@ BIN = os.path.join(ROOT, "inference_pc/build/bin/Release/simple_inference")
 KEYS = {"ads": ("aim_px_per_count", "조준(우클릭)"), "hip": ("aim_hip_px_per_count", "일반(엄지버튼)")}
 LO, HI, MIN_PAIRS = 0.05, 20.0, 10
 MAX_PAIR_GAP = 2  # 짝지을 두 스텝 사이의 최대 간격 (스텝 수)
-# 앱의 StepFrameRecorder::Rec 와 같은 배치 (calib_logger.hpp)
+# 앱의 StepFrameRecorder::Rec 와 같은 배치 (step_frame_recorder.hpp)
 FRAME_DTYPE = np.dtype([("injX", "<i8"), ("adsAge", "<u2"), ("ads", "u1"), ("lag", "u1"),
-                        ("pad", "V4"), ("gray", "u1", (160, 160))])
+                        ("ageUs", "<u4"), ("gray", "u1", (160, 160))])
 FRAMES_PER_STEP, MAX_SHIFT, TILE, MIN_TEXTURE, MIN_TILES = 10, 24, 32, 1.5, 4
+DELAY_STEPS, MIN_DELAY_STEPS = 40, 10  # 지연을 재는 데 쓰는 스텝 수, 최소 수
+BANK_MAX = 5                           # 컨트롤러가 고려하는 최대 지연 (pd_controller.cuh kBankD)
 
 
 def shift_px(a, b):
@@ -61,7 +63,9 @@ def shift_px(a, b):
 
 
 def moves_from_frames(path):
-    """마우스를 움직이기 전후의 화면을 비교해 배경이 밀린 거리로 잰다."""
+    """마우스를 움직이기 전후의 화면을 비교해 배경이 밀린 거리로 잰다.
+
+    (감도별 스텝 목록, [(지연 프레임, 지연 ms)]) 를 돌려준다."""
     size = os.path.getsize(path)
     if size % FRAME_DTYPE.itemsize:
         sys.exit("화면 기록 파일이 손상됐습니다: %s" % path)
@@ -98,12 +102,37 @@ def moves_from_frames(path):
         v = shift_px(img(s[before]), img(s[after]))
         if v is not None:
             found["ads" if rec["ads"][s[0]] else "hip"].append((n, c, -v))
-    return found
+
+    # 스텝마다 최종 이동의 절반 이상이 처음 보인 프레임 = 지연
+    delays = []
+    for s, c in use[::max(1, len(use) // DELAY_STEPS)]:
+        total = shift_px(img(s[before]), img(s[after]))
+        if not total or total * c >= 0:
+            continue
+        for k in range(before + 1, after + 1):
+            v = shift_px(img(s[before]), img(s[k]))
+            if v is not None and v / total >= 0.5:
+                delays.append((k, int(rec["ageUs"][s[k]]) / 1000))
+                break
+    return found, delays
+
+
+def print_delay(delays):
+    if len(delays) < MIN_DELAY_STEPS:
+        print("화면 반영 지연: 쓸 수 있는 스텝 %d개 (최소 %d) - 알 수 없음" % (len(delays), MIN_DELAY_STEPS))
+        return
+    frames, ms = (np.array(v) for v in zip(*delays))
+    hi = int(np.sort(frames)[int(0.9 * len(frames))])
+    print("화면 반영 지연: %.1f ms, %d프레임 (느린 10%%는 %d프레임 이상, 스텝 %d개)"
+          % (np.median(ms), np.median(frames), hi, len(delays)))
+    if hi > BANK_MAX:
+        print("  주의: 컨트롤러가 고려하는 최대 %d프레임을 넘습니다. 조준이 흔들릴 수 있습니다." % BANK_MAX)
 
 
 def fit(path):
     """{"hip": (중앙값, 사분위 폭, 좌우 쌍 수), "ads": ...}. 믿을 수 없는 쪽은 이유를 출력하고 뺀다."""
-    found = moves_from_frames(path)
+    found, delays = moves_from_frames(path)
+    print_delay(delays)
     res = {}
     for k, s in found.items():
         name = KEYS[k][1]

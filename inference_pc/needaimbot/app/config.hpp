@@ -119,12 +119,6 @@ struct Config {
     // when measuring. When on, the log is size-capped (perfLogMaxBytes) with one
     // rotated backup, so total disk use is bounded even over long runs.
     bool perfStatsEnabled = false;
-    // Separate from perf stats since v4. They answer different questions - perf
-    // stats is "where does the time go in our pipeline", calibration is "what did
-    // the detector see and what did we emit" - and a play session wants the second
-    // without the first. They were one switch only because measurement always
-    // wanted both.
-    bool calibrationLogEnabled = false;
     int perfStatsIntervalMs = 1000;
     std::string perfLogPath = "perf_stats.log";
     int perfLogMaxBytes = 33554432;       // rotate at 32 MiB (0 = no rotation, grows unbounded)
@@ -147,21 +141,10 @@ struct Config {
     bool aimRateAdaptive = true;
     float aimTunedFps = 143.0f;
 
-    // Calibration capture path (for bench/calibrate.py). Only the WHERE - the
-    // logger is enabled by perf_stats_enabled, not by this path. A relative path
-    // is written next to the binary's working dir.
-    std::string calibrationLogPath = "calib.csv";
-    // Step-response dead-time measurement. >0 = inject +-this many mouse counts
-    // (X) every calibrationStepPeriodMs while the log is on. Aim OFF at a
-    // stationary target; calibrate.py cross-correlates cx vs the injection to
-    // find the full emit->visible dead-time. 0 = off.
     // Bumped whenever a shipped default changes in a way an existing config
     // would silently override. The file's values still win - this only makes the
     // staleness visible instead of leaving it to be discovered by feel.
     int configVersion = 0;
-
-    int calibrationStepPx = 0;
-    int calibrationStepPeriodMs = 250;
 
     // Inference keep-warm tail. Inference normally runs ONLY while the aim key
     // is held (saves GPU/power), so the first frame of a fresh aim pays one cold
@@ -240,15 +223,6 @@ struct Config {
             aimRateAdaptive = (configVersion >= 5);
             if (j.contains("aim_rate_adaptive")) aimRateAdaptive = j["aim_rate_adaptive"];
             if (j.contains("aim_tuned_fps")) aimTunedFps = j["aim_tuned_fps"];
-            // Split out of perf_stats_enabled in v4. A file written before that has
-            // no such key and was authored expecting the old master-switch, so
-            // inherit instead of defaulting to off - silently not recording a
-            // session someone asked for is worse than writing one extra file.
-            calibrationLogEnabled = perfStatsEnabled;
-            if (j.contains("calibration_log_enabled")) calibrationLogEnabled = j["calibration_log_enabled"];
-            if (j.contains("calibration_log_path")) calibrationLogPath = j["calibration_log_path"];
-            if (j.contains("calibration_step_px")) calibrationStepPx = j["calibration_step_px"];
-            if (j.contains("calibration_step_period_ms")) calibrationStepPeriodMs = j["calibration_step_period_ms"];
             if (j.contains("inference_keepwarm_ms")) inferenceKeepwarmMs = j["inference_keepwarm_ms"];
             if (j.contains("udp_busy_spin")) udpBusySpin = j["udp_busy_spin"];
             preCaptureShapes.clear();
@@ -399,7 +373,7 @@ struct Config {
             j["affinity_core_callback"] = affinityCoreCallback;
             j["affinity_core_sender"] = affinityCoreSender;
 
-            section("DIAGNOSTICS (perf log / calibration / bench)");
+            section("DIAGNOSTICS (perf log / bench)");
             j["perf_stats_enabled"] = perfStatsEnabled;
             j["perf_stats_interval_ms"] = perfStatsIntervalMs;
             j["perf_log_path"] = perfLogPath;
@@ -410,10 +384,6 @@ struct Config {
             j["aim_rate_adaptive"] = aimRateAdaptive;
             j["aim_tuned_fps"] = aimTunedFps;
             j["force_aim_on"] = forceAimOn;
-            j["calibration_log_enabled"] = calibrationLogEnabled;
-            j["calibration_log_path"] = calibrationLogPath;
-            j["calibration_step_px"] = calibrationStepPx;
-            j["calibration_step_period_ms"] = calibrationStepPeriodMs;
 
             if (profiles.is_object() && !profiles.empty()) {
                 j["active_profile"] = activeProfile;
@@ -504,16 +474,6 @@ struct Config {
             std::cout << "ON (values authored at " << aimTunedFps << " fps, rescaled per frame)";
         else
             std::cout << "OFF (values used as-is)";
-        std::cout << std::endl;
-        std::cout << "[Config] Calibration log: ";
-        if (calibrationLogEnabled)
-            std::cout << (calibrationLogPath.empty() ? std::string("calib.csv") : calibrationLogPath);
-        else
-            std::cout << "(off; calibration_log_enabled=true to log to "
-                      << (calibrationLogPath.empty() ? std::string("calib.csv") : calibrationLogPath)
-                      << ")";
-        if (calibrationStepPx > 0)
-            std::cout << " [step-response +-" << calibrationStepPx << " cnt/" << calibrationStepPeriodMs << "ms]";
         std::cout << std::endl;
         std::cout << "[Config] Pre-capture shapes: ";
         if (preCaptureShapes.empty()) {

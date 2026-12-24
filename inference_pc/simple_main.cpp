@@ -35,7 +35,6 @@
 #include "needaimbot/app/config.hpp"
 #include "needaimbot/app/pipeline_metrics.hpp"
 #include "needaimbot/app/run_modes.hpp"
-#include "needaimbot/app/calib_logger.hpp"
 #include "needaimbot/app/perf_report.hpp"
 #include "needaimbot/app/runtime_diagnostics.hpp"
 #include "needaimbot/app/frame_rate_estimator.hpp"
@@ -66,9 +65,6 @@ struct CallbackContext {
     // Cached config values (lock-free, no pointer chasing)
     bool forceAimOn = false;
     bool perfStatsEnabled = false;
-
-    // Calibration logger (nullptr = off). Not owned; lives in main().
-    CalibLogger* calib = nullptr;
 
     // Optional aim-active frame collector (nullptr = off). Not owned; lives in main().
     AimFrameCollector* aimCollector = nullptr;
@@ -222,26 +218,6 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
         f.dy = (controllerMoves ? result.movement.dy : 0) + recoilDy;
         f.measuredPx = ticket->measuredPxPerCount;
         ctx->sens->step(f);
-    }
-
-    // Calibration: log the raw detection BEFORE the aim/target early-returns, so
-    // a stationary-target capture with aim OFF still records every frame.
-    if (ctx->calib) {
-        const uint8_t callbackButtonMask = ctx->makcu->buttonMask();
-        const bool aimingActive =
-            ctx->forceAimOn || controller::maskAiming(callbackButtonMask);
-        const int64_t lat = (ticket->submitTime.time_since_epoch().count() != 0)
-            ? elapsedUs(ticket->submitTime, Clock::now()) : -1;
-        ctx->calib->record({elapsedUs(ctx->calib->start(), Clock::now()), lat,
-            static_cast<uint8_t>(aimingActive), static_cast<uint8_t>(result.hasTarget),
-            result.targetClassId, result.targetConf,
-            0.5f * (result.targetX1 + result.targetX2), 0.5f * (result.targetY1 + result.targetY2),
-            result.targetX2 - result.targetX1, result.targetY2 - result.targetY1,
-            result.movement.dx, result.movement.dy + recoilDy,
-            result.movementScaleX, result.movementScaleY,
-            g_injectCumX.load(std::memory_order_relaxed),
-            ticket->captureUnixMicros, ticket->buttonMaskAtSubmit, recoilDy, ticket->pxPerCount,
-            static_cast<uint8_t>(controllerMoves)});
     }
 
     if (controllerMoves) {
@@ -488,26 +464,6 @@ int main(int argc, char* argv[]) {
             case recoil_store::LoadResult::None:
                 break;
         }
-    }
-
-    // Calibration logger (opt-in). Owns the record buffer; dumps CSV on exit.
-    // Its own switch (calibration_log_enabled) - a play session wants the detection
-    // trace without the pipeline timing, and measurement wants both.
-    // Writes to calibration_log_path, or "calib.csv" if unset. A relative path
-    // resolves against the working directory, which needaimbot.sh sets to inference_pc/
-    // - NOT the binary's directory. Prefer an absolute path so
-    // the file does not land somewhere the analysis step is not looking.
-    if (runtimeOptions.logPlay) {
-        cfg.calibrationLogEnabled = true;
-        cfg.calibrationLogPath = "calib_play.csv";
-    }
-    std::unique_ptr<CalibLogger> calibLogger;
-    if (cfg.calibrationLogEnabled) {
-        const std::string calibPath =
-            cfg.calibrationLogPath.empty() ? std::string("calib.csv") : cfg.calibrationLogPath;
-        calibLogger = std::make_unique<CalibLogger>(calibPath);
-        callbackCtx.calib = calibLogger.get();
-        std::cout << "[Calib] logging detections to " << calibPath << std::endl;
     }
 
     // Optional aim-active frame collector (--collect-aim). Declared after
@@ -969,9 +925,7 @@ int main(int argc, char* argv[]) {
         // GPU CALLBACK API: Queue inference, callback fires when GPU completes.
         // No cudaStreamSynchronize - mouse movement happens in callback thread.
         Clock::time_point submitStart{};
-        // Calibration needs this too - lat_us in the CSV is submit->completion, and
-        // leaving submitTime at epoch would silently write -1 for every row.
-        if (cfg.perfStatsEnabled || cfg.calibrationLogEnabled) {
+        if (cfg.perfStatsEnabled) {
             submitStart = Clock::now();
         }
         ticket->submitTime = submitStart;
@@ -1066,37 +1020,12 @@ int main(int argc, char* argv[]) {
     }
     std::cout << "[Simple] UDP capture started on port " << cfg.udpPort << std::endl;
 
-    // Step-response dead-time injection state (aim OFF at a stationary target).
-    Clock::time_point lastInject = Clock::now();
-    bool injectFlip = false;
-    if (cfg.calibrationStepPx > 0 && calibLogger) {
-        std::cout << "[Calib] step-response: injecting +-" << cfg.calibrationStepPx
-                  << " counts every " << cfg.calibrationStepPeriodMs
-                  << "ms (aim OFF, stationary target, room to sweep)" << std::endl;
-    }
-
     while (g_running) {
-        // Step-response: inject a known mouse pulse so cx's delayed response
-        // reveals the full emit->visible dead-time. Only when explicitly enabled,
-        // the period is valid, AND aim is OFF - injecting while the controller is
-        // also moving would corrupt the measurement and fight normal aim.
-        if (cfg.calibrationStepPx > 0 && cfg.calibrationStepPeriodMs > 0 && calibLogger &&
-            !(cfg.forceAimOn || controller::maskAiming(makcu.buttonMask())) &&
-            elapsedUs(lastInject, Clock::now()) >= static_cast<int64_t>(cfg.calibrationStepPeriodMs) * 1000) {
-            const int pulse = injectFlip ? cfg.calibrationStepPx : -cfg.calibrationStepPx;
-            makcu.move(pulse, 0);
-            g_injectCumX.fetch_add(pulse, std::memory_order_relaxed);
-            injectFlip = !injectFlip;
-            lastInject = Clock::now();
-        }
-
         // Tick. Submission is driven by the receive thread and the
         // post-completion hook; this loop is only the fallback drain plus
         // housekeeping (clock sync 10Hz, idle precapture 10Hz, stats 1Hz).
-        // 5ms avoids waking Core 5 and try_lock'ing submitMutex 1000x/s in
-        // normal play; keep 1ms only when step-response injection is active.
-        const int mainTickMs = (cfg.calibrationStepPx > 0 && calibLogger) ? 1 : 5;
-        std::this_thread::sleep_for(std::chrono::milliseconds(mainTickMs));
+        // 5ms avoids waking Core 5 and try_lock'ing submitMutex 1000x/s.
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
 
         // Keep the game<->inference clock offset fresh. Self-throttled to ~10/s,
         // so calling it every ~1ms tick is cheap (~400 B/s).
@@ -1284,7 +1213,6 @@ int main(int argc, char* argv[]) {
         std::cerr << "\n*** Shutdown could not drain the inference pipeline. Exiting"
                      " without unwinding so the completion thread cannot touch freed"
                      " state. ***" << std::endl;
-        if (calibLogger) calibLogger->dump();
         perfLog.flush();
         std::cout.flush();
         std::cerr.flush();

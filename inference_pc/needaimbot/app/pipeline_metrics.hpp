@@ -17,10 +17,6 @@
 
 inline std::atomic<bool> g_running{true};
 
-// Step-response dead-time measurement: cumulative counts the main loop has
-// injected into the mouse (aim OFF, stationary target). The callback logs it per
-// detection so calibrate.py can cross-correlate cx against it to find the lag.
-inline std::atomic<long long> g_injectCumX{0};
 inline std::atomic<int> g_frameCount{0};  // Completed inference callbacks per stat window
 
 inline std::atomic<uint64_t> g_callbackLatencySamples{0};

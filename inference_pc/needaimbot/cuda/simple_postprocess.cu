@@ -631,8 +631,6 @@ fusedPostprocessKernel(
     d_inference_result->targetX2 = chosenTarget.x2;
     d_inference_result->targetY2 = chosenTarget.y2;
     d_inference_result->targetConf = chosenTarget.confidence;
-    // Only the calibration logger reads this (calib.csv wants the emitted move
-    // in model-input px as well as output px).
     d_inference_result->movementScaleX = movement_scale_x;
     d_inference_result->movementScaleY = movement_scale_y;
     d_inference_result->targetClassId = chosenTarget.classId;
