@@ -294,7 +294,7 @@ sim(4블록×60): 같은 게인에서 **스텝 오버슈트 -34%**, 획득40 -1.
 ## DIAGNOSTICS (perf log / bench)
 평상시엔 대부분 off. 화면 반영 지연은 `measure_sens.sh`가 감도와 함께 알려주고, 검출 결과와 보낸 이동은 `--record-aim`으로 남긴다.
 
-`./needaimbot.sh <게임> --record-aim`은 조준하는 동안의 모든 화면(160x160)과 표적 상자, 버튼, 이동량을 `inference_pc/datasets/record/<게임>/<시각>/`에 저장한다. 모델 재학습용이며 한 번에 최대 20000장(약 1.5GB)이고 git에는 올라가지 않는다.
+`./needaimbot.sh <게임> --record-aim`은 조준하는 동안의 모든 화면(160x160)과 표적 상자, 버튼, 이동량을 `inference_pc/datasets/record/<게임>/<시각>/`에 저장한다. 모델 재학습용이며 한 번에 최대 20000장(약 1.5GB)이고 git에는 올라가지 않는다. 저장되는 상자는 조준한 표적 하나뿐이라 그대로 학습에 쓰지 않는다. `./dataset.sh`로 장면을 고르고 모든 표적을 검수한 뒤(몸 상자는 `engines/sam2.1_base_plus`의 SAM으로 윤곽에 맞춰 둔다) `./dataset.sh save`로 Drive에 올린다(`./dataset.sh help`).
 
 | 키 | 기본 | 의미 |
 |---|---|---|

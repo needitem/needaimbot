@@ -1,0 +1,56 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>라벨 검수</title>
+<style>
+body{margin:0;background:#16181c;color:#e6e6e6;font:15px/1.5 system-ui,sans-serif;display:flex;gap:20px;padding:16px;flex-wrap:wrap}
+canvas{background:#000;cursor:crosshair;touch-action:none}
+#side{width:300px}button{background:#2b2f36;color:#eee;border:1px solid #555;border-radius:6px;padding:8px 12px;margin:3px 2px;font:inherit;cursor:pointer}
+#ok{background:#1f6f3f}#why{color:#ffc857;min-height:3em}kbd{background:#333;border-radius:4px;padding:0 5px}
+#err{color:#ff7b72;font-weight:bold}.p{color:#4cd97b}.h{color:#ff6b6b}td{padding:1px 8px 1px 0}
+</style>
+<canvas id="c" width="800" height="800"></canvas>
+<div id="side"><b id="t"></b><div id="n"></div><div id="s"></div><div id="why"></div><div id="err"></div>
+<button id="ok">맞음, 다음 (Space)</button><button id="drop">버림 (X)</button><br>
+<button id="prev">◀ 이전</button><button id="next">다음 ▶</button><button id="todo">안 본 것으로</button>
+<table>
+<tr><td><span class="p">초록</span> / <span class="h">빨강</span><td>몸 / 머리
+<tr><td>빈 곳 끌기<td>새 상자
+<tr><td>경계 끌기<td>크기 조정
+<tr><td><kbd>Alt</kbd>+끌기<td>상자 옮기기
+<tr><td><kbd>1</kbd> <kbd>2</kbd><td>새 상자를 몸 / 머리로
+<tr><td><kbd>C</kbd><td>고른 상자의 몸 / 머리 바꾸기
+<tr><td><kbd>Del</kbd><td>고른 상자 지우기
+<tr><td><kbd>Z</kbd><td>처음으로 되돌리기
+<tr><td><kbd>H</kbd> 누르는 동안<td>상자 숨기기
+<tr><td><kbd>←</kbd> <kbd>→</kbd><td>이전 / 다음
+</table>
+<p>보이는 사람은 <b>모두</b> 몸과 머리 상자가 있어야 합니다. 위쪽은 머리 끝에 맞추고, 이름표와 아이콘, 삐져나온 총은 넣지 않습니다. 쓰러진 시체는 상자를 지웁니다. 판단이 안 되면 버리세요.</p></div>
+<script>
+const $=i=>document.getElementById(i),c=$('c'),g=c.getContext('2d');let S,i=0,B=[],orig='',sel=-1,drag=null,hide=false,im=null,k=5,mode=0,mouse=null,busy=false;
+const F=()=>S.frames[S.order[i]];
+async function load(j){i=Math.max(0,Math.min(S.order.length-1,j));B=JSON.parse(JSON.stringify(F().boxes));orig=JSON.stringify(B);sel=-1;drag=null;const n=S.order[i],x=new Image();im=null;draw();
+ x.onload=()=>{if(S.order[i]===n){im=x;k=800/Math.max(...F().size);draw()}};x.onerror=()=>$('err').textContent='그림을 읽지 못했습니다';x.src='/image/'+n}
+function draw(){g.fillStyle='#000';g.fillRect(0,0,800,800);g.imageSmoothingEnabled=false;if(im)g.drawImage(im,0,0,im.width*k,im.height*k);
+ if(!hide)B.forEach((b,j)=>{const[a,d,e,f]=b.xyxy.map(v=>v*k);g.strokeStyle=b.cls?'#ff5555':'#3ddc6f';g.lineWidth=j===sel?3:1.5;g.strokeRect(a,d,e-a,f-d)});
+ if(mouse&&!hide){g.strokeStyle='rgba(255,255,255,.25)';g.lineWidth=1;g.beginPath();g.moveTo(mouse[0]*k,0);g.lineTo(mouse[0]*k,800);g.moveTo(0,mouse[1]*k);g.lineTo(800,mouse[1]*k);g.stroke()}
+ const f=F(),v=Object.values(S.frames);$('t').textContent=S.title+' '+S.order[i];$('n').textContent=`${i+1} / ${S.order.length}, 남음 ${v.filter(x=>!x.done).length}`;
+ $('s').textContent='상태: '+({ok:'확인함',drop:'버림'}[f.done]||'안 봄')+(JSON.stringify(B)!==orig?' (고침, 아직 저장 전)':'')+' / 새 상자: '+(mode?'머리':'몸');$('why').textContent=f.why.length?'주의: '+f.why.join(', '):''}
+async function put(done,go){if(busy)return;busy=true;const n=S.order[i],boxes=JSON.parse(JSON.stringify(B));try{const r=await fetch('/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n,boxes,done})});if(!r.ok)throw 0;
+ $('err').textContent='';S.frames[n].boxes=boxes;S.frames[n].done=done;busy=false;if(go){let j=S.order.findIndex((x,q)=>q>i&&!S.frames[x].done);if(j<0)j=S.order.findIndex(x=>!S.frames[x].done);if(j<0){$('err').textContent='모두 끝났습니다. 터미널에서 Ctrl+C 후 ./dataset.sh save';load(i)}else load(j)}else load(i)}
+ catch(e){busy=false;$('err').textContent='저장하지 못했습니다. 프로그램이 켜져 있는지 확인하세요.'}}
+const move=j=>{if(JSON.stringify(B)!==orig&&!confirm('고친 내용을 버리고 이동할까요?'))return;load(j)};
+const at=e=>{const r=c.getBoundingClientRect(),z=F().size;return[Math.max(0,Math.min(z[0],(e.clientX-r.left)*800/r.width/k)),Math.max(0,Math.min(z[1],(e.clientY-r.top)*800/r.height/k))]};
+function hit(x,y){const t=7/k;let best=null,bd=1e9;B.forEach((b,j)=>{const[a,d,e,f]=b.xyxy;if(x<a-t||x>e+t||y<d-t||y>f+t)return;const m=[];
+ if(Math.abs(x-a)<t&&Math.abs(x-a)<=Math.abs(x-e))m.push(0);else if(Math.abs(x-e)<t)m.push(2);if(Math.abs(y-d)<t&&Math.abs(y-d)<=Math.abs(y-f))m.push(1);else if(Math.abs(y-f)<t)m.push(3);
+ if(m.length){const q=Math.min(...m.map(o=>Math.abs((o%2?y:x)-b.xyxy[o])));if(q<bd){bd=q;best={j,m}}}});return best}
+c.onpointerdown=e=>{if(e.button)return;c.setPointerCapture(e.pointerId);const[x,y]=at(e),h=!e.altKey&&hit(x,y);if(h){sel=h.j;drag={m:h.m}}else{let q=-1,ar=1e9;B.forEach((b,j)=>{const[a,d,p,f]=b.xyxy,s=(p-a)*(f-d);if(x>a&&x<p&&y>d&&y<f&&s<ar){ar=s;q=j}});
+ if(e.altKey&&q>=0){sel=q;drag={mv:[x,y],o:[...B[q].xyxy]}}else drag={nw:[x,y],q}}draw()};
+c.onpointermove=e=>{const[x,y]=mouse=at(e),r=v=>Math.round(v*10)/10;if(drag){if(drag.m)drag.m.forEach(o=>B[sel].xyxy[o]=r(o%2?y:x));else if(drag.mv){const z=F().size,o=drag.o,dx=Math.max(-o[0],Math.min(z[0]-o[2],x-drag.mv[0])),dy=Math.max(-o[1],Math.min(z[1]-o[3],y-drag.mv[1]));B[sel].xyxy=[r(o[0]+dx),r(o[1]+dy),r(o[2]+dx),r(o[3]+dy)]}
+ else{const[a,d]=drag.nw;if(drag.on||Math.hypot(x-a,y-d)>2){if(!drag.on){drag.on=1;B.push({cls:mode,xyxy:[]});sel=B.length-1}B[sel].xyxy=[Math.min(a,x),Math.min(d,y),Math.max(a,x),Math.max(d,y)].map(r)}}}
+ else c.style.cursor=hit(x,y)?'move':'crosshair';draw()};
+c.onpointerup=c.onpointercancel=()=>{if(!drag)return;if(drag.nw&&!drag.on)sel=drag.q;B.forEach(b=>{const[a,d,e,f]=b.xyxy;b.xyxy=[Math.min(a,e),Math.min(d,f),Math.max(a,e),Math.max(d,f)]});const s=B[sel];B=B.filter(b=>b.xyxy[2]-b.xyxy[0]>=1&&b.xyxy[3]-b.xyxy[1]>=1);sel=B.indexOf(s);drag=null;draw()};
+const cls=v=>{mode=v;draw()};
+$('ok').onclick=()=>put('ok',1);$('drop').onclick=()=>put('drop',1);$('todo').onclick=()=>put('',0);$('prev').onclick=()=>move(i-1);$('next').onclick=()=>move(i+1);
+document.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>b.blur()));
+onkeydown=e=>{if(!S||e.ctrlKey||e.metaKey||drag)return;const q=e.key.toLowerCase();if(e.repeat&&!q.startsWith('arrow'))return;const m={' ':()=>put('ok',1),x:()=>put('drop',1),arrowleft:()=>move(i-1),arrowright:()=>move(i+1),1:()=>cls(0),2:()=>cls(1),c:()=>{if(sel>=0){B[sel].cls^=1;draw()}},z:()=>{B=JSON.parse(orig);sel=-1;draw()},h:()=>{hide=true;draw()},delete:()=>{if(sel>=0){B.splice(sel,1);sel=-1;draw()}}};m.backspace=m.delete;if(m[q]){e.preventDefault();m[q]()}};
+onkeyup=e=>{if(e.key.toLowerCase()==='h'){hide=false;draw()}};
+fetch('/state').then(r=>r.json()).then(s=>{S=s;const j=S.order.findIndex(x=>!S.frames[x].done);load(j<0?0:j)}).catch(()=>$('err').textContent='목록을 읽지 못했습니다');
+</script></html>
