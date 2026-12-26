@@ -448,7 +448,7 @@ int main(int argc, char* argv[]) {
         callbackCtx.sens = sensTracker.get();
     }
     std::unique_ptr<ReticleTracker> reticleTracker;  // used by the submit path only, under submitMutex
-    if (cfg.shootOffsetAuto) reticleTracker = std::make_unique<ReticleTracker>();
+    if (cfg.shootOffsetAuto) reticleTracker = std::make_unique<ReticleTracker>(cfg.shootOffsetAutoDelayMs);
     std::unique_ptr<RecoilLearner> recoilLearner;
     std::filesystem::path recoilPath;
     if (cfg.pd.recoilLearnActive()) {
@@ -824,7 +824,7 @@ int main(int argc, char* argv[]) {
                 static_cast<const uint8_t*>(pinnedRgbData), static_cast<int>(width), static_cast<int>(height),
                 bytesPerPixel,
                 acquiredCaptureUnixMicros != 0 ? static_cast<int64_t>(acquiredCaptureUnixMicros) : nowUnixMicros(),
-                aiming && shooting,
+                aiming && shooting, controller::maskAds(frameButtonMask),
                 {cfg.shootOffsetX, cfg.shootOffsetY});
             frameAimConfig.shoot_offset_x = offset.x;
             frameAimConfig.shoot_offset_y = offset.y;

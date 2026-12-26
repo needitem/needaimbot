@@ -11,6 +11,11 @@
 // the sight, about half of them. Until something is learned, and for sights that
 // cannot be found (iron sights, hip fire), the configured offset is used.
 //
+// Right after the aim button goes down the gun is still coming up and the sight is
+// not in place yet: following it, or the learned shift, would only pull the screen
+// off the target. So nothing is searched, learned or shifted for the first
+// `raiseMs` after the press.
+//
 // All coordinates are screen px from the middle of the frame, + = right / down.
 // Call step() once per submitted frame, from one thread at a time.
 
@@ -28,9 +33,13 @@ public:
     struct Offset { float x = 0.0f, y = 0.0f; };
     struct Summary { uint32_t frames = 0, rings = 0, dots = 0; float settledY = 0.0f; bool learned = false; };
 
+    explicit ReticleTracker(int raiseMs = 0) : raiseUs_(static_cast<int64_t>(raiseMs) * 1000) {}
+
     // `rgb`: packed frame, 3 (RGB) or 4 (BGRA) bytes per pixel. `fallback`: configured offset.
+    // `sighted`: the button that raises the gun to the eye is down.
     Offset step(const uint8_t* rgb, int width, int height, int bytesPerPixel,
-                int64_t captureUs, bool firing, Offset fallback) {
+                int64_t captureUs, bool firing, bool sighted, Offset fallback) {
+        const bool raised = sightRaised(captureUs, sighted);
         if (!firing) { firing_ = false; return {}; }
         // A long gap means frames were not submitted: treat it as a new spray.
         if (!firing_ || captureUs < lastUs_ || captureUs - lastUs_ > kMaxGapUs) {
@@ -43,6 +52,8 @@ public:
         firing_ = true;
         lastUs_ = captureUs;
         const float t = (captureUs - startUs_) * 1e-6f;
+
+        if (!raised) { last_ = {}; return out_; }
 
         // Muzzle sparks look like dots, so dots do not count on a sight with a ring.
         const bool ringLately = captureUs - lastRingUs_ < kRingMemoryUs;
@@ -139,6 +150,15 @@ private:
     static constexpr int kStraysToBelieve = 4;
     static constexpr float kBin = 0.05f, kRise = 0.2f;
     static constexpr int kBins = 12;
+
+    // Hip fire has no gun to wait for.
+    bool sightRaised(int64_t captureUs, bool sighted) {
+        const bool goesOn = sighted && sighted_ && captureUs >= seenUs_ && captureUs - seenUs_ <= kMaxGapUs;
+        if (sighted && !goesOn) sightedUs_ = captureUs;
+        sighted_ = sighted;
+        seenUs_ = captureUs;
+        return !sighted || captureUs - sightedUs_ >= raiseUs_;
+    }
 
     struct Bin { float x = 0.0f, y = 0.0f; bool known = false; };
 
@@ -334,6 +354,9 @@ private:
     Sight last_{};
     int strays_ = 0;
     bool firing_ = false, dotLately_ = false;
+    const int64_t raiseUs_;
+    bool sighted_ = false;
+    int64_t sightedUs_ = 0, seenUs_ = 0;
     int64_t startUs_ = 0, lastUs_ = 0, lastRingUs_ = -kRingMemoryUs;
 
     std::atomic<uint32_t> frames_{0}, rings_{0}, dots_{0};
