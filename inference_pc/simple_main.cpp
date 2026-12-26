@@ -28,6 +28,7 @@
 #include "needaimbot/mouse/controller.h"
 #include "needaimbot/mouse/pd_controller.hpp"
 #include "needaimbot/mouse/recoil_learner.hpp"
+#include "needaimbot/mouse/reticle_tracker.hpp"
 #include "needaimbot/mouse/recoil_store.hpp"
 #include "needaimbot/mouse/sens_tracker.hpp"
 #include "needaimbot/app/engine_locator.hpp"
@@ -446,6 +447,8 @@ int main(int argc, char* argv[]) {
         sensTracker = std::make_unique<SensTracker>();
         callbackCtx.sens = sensTracker.get();
     }
+    std::unique_ptr<ReticleTracker> reticleTracker;  // used by the submit path only, under submitMutex
+    if (cfg.shootOffsetAuto) reticleTracker = std::make_unique<ReticleTracker>();
     std::unique_ptr<RecoilLearner> recoilLearner;
     std::filesystem::path recoilPath;
     if (cfg.pd.recoilLearnActive()) {
@@ -815,7 +818,17 @@ int main(int argc, char* argv[]) {
         // aim settles at the offset instead of drifting up like an additive
         // per-frame nudge would.
         gpa::AimConfig frameAimConfig = selectGpuAimConfig(frameButtonMask);
-        if (controller::maskShooting(frameButtonMask)) {
+        const bool shooting = controller::maskShooting(frameButtonMask);
+        if (reticleTracker) {
+            const auto offset = reticleTracker->step(
+                static_cast<const uint8_t*>(pinnedRgbData), static_cast<int>(width), static_cast<int>(height),
+                bytesPerPixel,
+                acquiredCaptureUnixMicros != 0 ? static_cast<int64_t>(acquiredCaptureUnixMicros) : nowUnixMicros(),
+                aiming && shooting,
+                {cfg.shootOffsetX, cfg.shootOffsetY});
+            frameAimConfig.shoot_offset_x = offset.x;
+            frameAimConfig.shoot_offset_y = offset.y;
+        } else if (shooting) {
             frameAimConfig.shoot_offset_x = cfg.shootOffsetX;
             frameAimConfig.shoot_offset_y = cfg.shootOffsetY;
         }
@@ -1223,6 +1236,13 @@ int main(int argc, char* argv[]) {
     movementController.stop();
 
     // Only after the drain above: no callback can be inside step() any more.
+    if (reticleTracker) {
+        const auto s = reticleTracker->summary();
+        std::cout << "\n[Sight] Found in " << (s.frames ? 100 * static_cast<uint64_t>(s.rings + s.dots) / s.frames : 0)
+                  << "% of " << s.frames << " firing frames (ring " << s.rings << ", dot " << s.dots << ")";
+        if (s.learned) std::cout << ", sits " << std::lround(-s.settledY) << " px above the middle";
+        std::cout << std::endl;
+    }
     if (recoilLearner && !recoilPath.empty()) {
         if (!recoilLearner->learned()) {
             std::cout << "\n[Recoil] Nothing new learned, file unchanged. Learning needs 0.2 s or more of"

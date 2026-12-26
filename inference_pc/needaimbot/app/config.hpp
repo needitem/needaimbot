@@ -88,6 +88,9 @@ struct Config {
     // Static shoot-offset aim-shift (applied while aiming + shooting).
     float shootOffsetX = 0.0f;
     float shootOffsetY = -13.0f;
+    // Follow the sight (red dot or ring) instead; the two values above are then
+    // only used while it cannot be found. See mouse/reticle_tracker.hpp.
+    bool shootOffsetAuto = false;
 
     // Mouse rate limiting. 0 = no rate limit AND enables the zero-latency
     // direct-callback aim path (submitAimMovement sends straight from the GPU
@@ -190,6 +193,7 @@ struct Config {
 
             if (j.contains("shoot_offset_x")) shootOffsetX = j["shoot_offset_x"];
             if (j.contains("shoot_offset_y")) shootOffsetY = j["shoot_offset_y"];
+            if (j.contains("shoot_offset_auto")) shootOffsetAuto = j["shoot_offset_auto"];
 
             if (j.contains("mouse_min_interval_ms")) mouseMinIntervalMs = j["mouse_min_interval_ms"];
             if (j.contains("max_inflight_frames")) maxInFlightFrames = j["max_inflight_frames"];
@@ -351,6 +355,7 @@ struct Config {
             j["body_aim_point"] = bodyAimPoint;
             j["shoot_offset_x"] = shootOffsetX;
             j["shoot_offset_y"] = shootOffsetY;
+            j["shoot_offset_auto"] = shootOffsetAuto;
 
             section("AIM CONTROLLER + CENTER FILTER");
             pd.save(j);
@@ -415,7 +420,8 @@ struct Config {
         std::cout << "[Config] Confidence: " << confThreshold << std::endl;
         pd.print();
         std::cout << "[Config] Shoot offset: (" << shootOffsetX << ", " << shootOffsetY << ")"
-                  << ((shootOffsetX != 0.0f || shootOffsetY != 0.0f) ? "" : " (off)") << std::endl;
+                  << ((shootOffsetX != 0.0f || shootOffsetY != 0.0f) ? "" : " (off)")
+                  << (shootOffsetAuto ? ", following the sight" : "") << std::endl;
         std::cout << "[Config] Max in-flight frames: " << maxInFlightFrames << std::endl;
         std::cout << "[Config] Frame credit depth: " << frameCreditDepth << std::endl;
         std::cout << "[Config] Direct aim move in callback: "

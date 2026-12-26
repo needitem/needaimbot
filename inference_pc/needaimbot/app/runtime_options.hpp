@@ -36,7 +36,7 @@ inline void printUsage(const char* exeName) {
               << "  --button-test        Print Makcu mouse button mask and exit with Ctrl+C\n"
               << "  --collect-calib DIR [N]  Save N received RGB frames to DIR for int8 calibration (default N=500)\n"
               << "  --measure-sens FILE  Record how far the view moves per mouse count (use tools/sens.py)\n"
-              << "  --record-aim         Save every frame while aiming, for training (max 20000, about 1.5 GB)\n"
+              << "  --record-aim         Save every frame while aiming, for training (about 1.5 GB per 20000, stops at 20 GB free)\n"
               << "  --collect-aim [DIR] [MAX] [MS]\n"
               << "                       Collect frames + YOLO pseudo-labels ONLY while aiming\n"
               << "                       (low-prio Core 0 background thread; default: datasets/aim_frames, MAX=2000, MS=200)\n";
@@ -53,7 +53,7 @@ inline bool parseRuntimeOptions(int argc, char* argv[], RuntimeOptions& options)
             options.debugFrameDump = true;
         } else if (arg == "--record-aim") {
             options.collectAim = options.recordAim = true;
-            options.collectAimMaxFrames = 20000;
+            options.collectAimMaxFrames = 900000;  // file names have six digits
             options.collectAimIntervalMs = 0;
         } else if (arg == "--button-test") {
             options.buttonTest = true;

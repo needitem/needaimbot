@@ -1,0 +1,292 @@
+#pragma once
+
+// ReticleTracker: while firing, the gun moves inside the view and its sight (red
+// dot, or a ring around a dot) leaves the middle of the screen: about 10 px up on
+// some guns, 10 px down on others. The aim controller centres the screen on the
+// target, so the sight ends up over or under it.
+// This finds the sight in the frame and gives the matching shoot offset.
+//
+// The shift repeats from spray to spray, so it is also learned against the time
+// since the trigger was pulled. That covers the frames where muzzle flash hides
+// the sight, about half of them. Until something is learned, and for sights that
+// cannot be found (iron sights, hip fire), the configured offset is used.
+//
+// All coordinates are screen px from the middle of the frame, + = right / down.
+// Call step() once per submitted frame, from one thread at a time.
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+
+class ReticleTracker {
+public:
+    enum class Kind { None, Ring, Dot };
+    struct Sight { Kind kind = Kind::None; float x = 0.0f, y = 0.0f, radius = 0.0f, score = 0.0f; };
+    struct Offset { float x = 0.0f, y = 0.0f; };
+    struct Summary { uint32_t frames = 0, rings = 0, dots = 0; float settledY = 0.0f; bool learned = false; };
+
+    // `rgb`: packed frame, 3 (RGB) or 4 (BGRA) bytes per pixel. `fallback`: configured offset.
+    Offset step(const uint8_t* rgb, int width, int height, int bytesPerPixel,
+                int64_t captureUs, bool firing, Offset fallback) {
+        if (!firing) { firing_ = false; return {}; }
+        // A long gap means frames were not submitted: treat it as a new spray.
+        if (!firing_ || captureUs < lastUs_ || captureUs - lastUs_ > kMaxGapUs) {
+            startUs_ = captureUs;
+            live_ = {};
+            strays_ = 0;
+            out_ = {};
+        }
+        const float dt = firing_ ? std::clamp((captureUs - lastUs_) * 1e-6f, 0.0f, 0.1f) : 0.0f;
+        firing_ = true;
+        lastUs_ = captureUs;
+        const float t = (captureUs - startUs_) * 1e-6f;
+
+        // Muzzle sparks look like dots, so dots do not count on a sight with a ring.
+        const bool ringLately = captureUs - lastRingUs_ < kRingMemoryUs;
+        last_ = find(rgb, width, height, bytesPerPixel, dotLately_);
+        if (last_.kind == Kind::Ring) lastRingUs_ = captureUs;
+        else if (last_.kind == Kind::Dot && ringLately) last_ = {};
+        if (last_.kind != Kind::None) dotLately_ = last_.kind == Kind::Dot;
+        const Offset base = learnedAt(t, fallback);
+        bool used = false;
+        if (last_.kind != Kind::None) {
+            const float ex = last_.x - base.x, ey = last_.y - base.y;
+            // One frame far from the current estimate is a spark or blood; several
+            // in the same place are another gun.
+            if (std::hypot(ex - live_.x, ey - live_.y) > kStrayPx) {
+                strays_ = std::hypot(last_.x - stray_.x, last_.y - stray_.y) < kStrayPx * 0.5f ? strays_ + 1 : 1;
+                stray_ = {last_.x, last_.y};
+                used = strays_ >= kStraysToBelieve;
+            } else {
+                strays_ = 0;
+                used = true;
+            }
+            if (used) {
+                const float a = 1.0f - std::exp(-dt / kLiveTau);
+                live_.x += a * (ex - live_.x);
+                live_.y += a * (ey - live_.y);
+                learn(t, fallback);
+            }
+        }
+        if (!used) {
+            const float keep = std::exp(-dt / kForgetTau);
+            live_.x *= keep;
+            live_.y *= keep;
+        }
+        count(last_.kind);
+        // The controller sees a change of the offset as target motion: no jumps.
+        const Offset want = clampOffset({base.x + live_.x, base.y + live_.y});
+        const float most = kMaxSpeed * dt;
+        out_.x += std::clamp(want.x - out_.x, -most, most);
+        out_.y += std::clamp(want.y - out_.y, -most, most);
+        return out_;
+    }
+
+    const Sight& lastSight() const { return last_; }
+    Summary summary() const {
+        Summary s;
+        s.frames = frames_.load(std::memory_order_relaxed);
+        s.rings = rings_.load(std::memory_order_relaxed);
+        s.dots = dots_.load(std::memory_order_relaxed);
+        s.settledY = settledY_.load(std::memory_order_relaxed);
+        s.learned = learned_.load(std::memory_order_relaxed);
+        return s;
+    }
+
+    // `dotFirst` only saves time: the ring search is skipped when a dot is there.
+    Sight find(const uint8_t* rgb, int width, int height, int bpp, bool dotFirst = false) {
+        const int cx = width / 2, cy = height / 2;
+        if (!rgb || (bpp != 3 && bpp != 4) || cx < kHalfW || cy < kUp || height - cy < kDown || width - cx < kHalfW) return {};
+        const int ri = bpp == 4 ? 2 : 0, bi = 2 - ri;
+        for (int y = 0; y < kH; ++y) {
+            // The frame is in write-combined memory: byte reads there cost 0.2 ms more.
+            std::memcpy(row_.data(), rgb + (static_cast<size_t>(cy - kUp + y) * width + (cx - kHalfW)) * bpp, kW * bpp);
+            const uint8_t* p = row_.data();
+            uint8_t* v = &bright_[y * kW];
+            uint8_t* s = &red_[y * kW];
+            for (int x = 0; x < kW; ++x, p += bpp) {
+                const int r = p[ri], g = p[1], b = p[bi], gb = std::max(g, b);
+                v[x] = static_cast<uint8_t>(std::max(r, gb));
+                s[x] = static_cast<uint8_t>(std::max(0, r - gb));
+            }
+        }
+        if (dotFirst) {
+            const Sight dot = findDot();
+            return dot.kind != Kind::None ? dot : findRing();
+        }
+        const Sight ring = findRing();
+        return ring.kind != Kind::None ? ring : findDot();
+    }
+
+private:
+    static constexpr int kHalfW = 36, kUp = 42, kDown = 42, kW = 2 * kHalfW, kH = kUp + kDown;
+    static constexpr int kSideX = 14, kHighest = -20, kLowest = 20;   // where a sight is looked for
+    static constexpr int kMinR = 9, kMaxR = 16, kRadii = kMaxR - kMinR + 1;
+    static constexpr int kAngles = 24, kHalf = kAngles / 2;
+    static constexpr float kRingScore = 0.80f;
+    static constexpr int kDotContrast = 35, kDotMaxArea = 22;
+    static constexpr int kFilledRed = 60;            // mean redness inside a ring: an icon, not a sight
+    static constexpr int64_t kMaxGapUs = 150000, kRingMemoryUs = 3000000;
+    static constexpr float kMaxSpeed = 150.0f;       // px/s
+    static constexpr float kLiveTau = 0.03f, kForgetTau = 0.25f, kLearn = 0.2f;
+    static constexpr float kStrayPx = 6.0f, kMaxX = 14.0f, kMaxUp = 20.0f, kMaxDown = 20.0f;
+    static constexpr int kStraysToBelieve = 4;
+    static constexpr float kBin = 0.05f, kRise = 0.2f;
+    static constexpr int kBins = 12;
+
+    struct Bin { float x = 0.0f, y = 0.0f; bool known = false; };
+
+    static Offset clampOffset(Offset o) {
+        return {std::clamp(o.x, -kMaxX, kMaxX), std::clamp(o.y, -kMaxUp, kMaxDown)};
+    }
+
+    Offset learnedAt(float t, Offset fallback) const {
+        // Between the middles of the two nearest bins.
+        const float at = std::clamp(t / kBin - 0.5f, 0.0f, kBins - 1.0f);
+        const int i = std::min(kBins - 2, static_cast<int>(at));
+        const Offset p = binAt(i, fallback), q = binAt(i + 1, fallback);
+        const float f = at - i;
+        return {p.x + f * (q.x - p.x), p.y + f * (q.y - p.y)};
+    }
+
+    Offset binAt(int i, Offset fallback) const {
+        if (curve_[i].known) return {curve_[i].x, curve_[i].y};
+        const float rise = std::min(1.0f, (i + 0.5f) * kBin / kRise);
+        return {fallback.x * rise, fallback.y * rise};
+    }
+
+    void learn(float t, Offset fallback) {
+        const int i = std::min(kBins - 1, static_cast<int>(t / kBin));
+        Bin& b = curve_[i];
+        if (!b.known) { const Offset o = binAt(i, fallback); b.x = o.x; b.y = o.y; b.known = true; }
+        // A bin holds several frames of one spray; share the learning rate among them.
+        const float a = i == kBins - 1 ? kLearn * 0.1f : kLearn * 0.25f;
+        const float dx = a * (last_.x - b.x), dy = a * (last_.y - b.y);
+        b.x += dx;
+        b.y += dy;
+        settledY_.store(curve_[kBins - 1].known ? curve_[kBins - 1].y : b.y, std::memory_order_relaxed);
+        learned_.store(true, std::memory_order_relaxed);
+    }
+
+    void count(Kind k) {
+        frames_.fetch_add(1, std::memory_order_relaxed);
+        if (k == Kind::Ring) rings_.fetch_add(1, std::memory_order_relaxed);
+        if (k == Kind::Dot) dots_.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // A thin bright circle: at 24 angles, brighter than 2.5 px further in and out.
+    Sight findRing() {
+        if (!tablesReady_) buildTables();
+        for (int h = 0; h < kHalf; ++h) {
+            const int o = across_[h];
+            uint8_t* m = &ridge_[h * kW * kH];
+            for (int y = 3; y < kH - 3; ++y) {
+                const uint8_t* v = &bright_[y * kW];
+                for (int x = 3; x < kW - 3; ++x) {
+                    const int d = v[x] - std::max(v[x + o], v[x - o]);
+                    m[y * kW + x] = static_cast<uint8_t>(d > 8 ? std::min(d, 40) : 0);
+                }
+            }
+        }
+        float best = 0.0f;
+        int bx = 0, by = 0, br = 0;
+        for (int r = 0; r < kRadii; ++r) {
+            for (int y = kHighest; y <= kLowest; ++y) {
+                for (int x = -kSideX; x <= kSideX; ++x) {
+                    const float s = ringScore(x, y, r);
+                    if (s > best) { best = s; bx = x; by = y; br = r; }
+                }
+            }
+        }
+        if (best < kRingScore) return {};
+        // Class icons above enemies are red discs with a bright rim.
+        int inside = 0, cells = 0;
+        const int q = (kMinR + br) * 6 / 10;
+        for (int y = -q; y <= q; ++y)
+            for (int x = -q; x <= q; ++x)
+                if (x * x + y * y <= q * q) { inside += red_[(by + kUp + y) * kW + bx + kHalfW + x]; ++cells; }
+        if (inside > kFilledRed * cells) return {};
+        float w = 0.0f, sx = 0.0f, sy = 0.0f;
+        for (int y = by - 1; y <= by + 1; ++y) {
+            for (int x = bx - 1; x <= bx + 1; ++x) {
+                const float s = std::max(0.0f, ringScore(x, y, br) - (best - 0.25f));
+                w += s; sx += s * x; sy += s * y;
+            }
+        }
+        return {Kind::Ring, sx / w + 0.5f, sy / w + 0.5f, static_cast<float>(kMinR + br), best};
+    }
+
+    float ringScore(int x, int y, int r) const {
+        const int c = (y + kUp) * kW + x + kHalfW;
+        const auto& at = circle_[r];
+        int n = 0, sum = 0;
+        for (int k = 0; k < kAngles; ++k) {
+            const int d = ridge_[(k % kHalf) * kW * kH + c + at[k]];
+            n += d != 0;
+            sum += d;
+            if (k == 7 && n < 5) return 0.0f;
+        }
+        return n / static_cast<float>(kAngles) + sum / (400.0f * kAngles);
+    }
+
+    // A small red spot, clearly redder than what is around it.
+    Sight findDot() const {
+        auto box = [&](int x, int y, int h) {
+            int s = 0;
+            for (int j = y - h; j <= y + h; ++j)
+                for (int i = x - h; i <= x + h; ++i) s += red_[j * kW + i];
+            return s;
+        };
+        int best = 0, bx = 0, by = 0;
+        for (int y = kUp + kHighest; y <= kUp + kLowest; ++y) {
+            for (int x = kHalfW - kSideX; x <= kHalfW + kSideX; ++x) {
+                if (red_[y * kW + x] < kDotContrast) continue;
+                const int in = box(x, y, 1), mid = box(x, y, 2), out = box(x, y, 4);
+                const int c = in / 9 - (out - mid) / 56;
+                if (c > best) { best = c; bx = x; by = y; }
+            }
+        }
+        if (best < kDotContrast) return {};
+        int peak = 0, area = 0;
+        for (int y = by - 1; y <= by + 1; ++y)
+            for (int x = bx - 1; x <= bx + 1; ++x) peak = std::max<int>(peak, red_[y * kW + x]);
+        for (int y = by - 8; y <= by + 8; ++y)
+            for (int x = bx - 8; x <= bx + 8; ++x) area += red_[y * kW + x] * 2 > peak;
+        if (area > kDotMaxArea) return {};
+        return {Kind::Dot, bx - kHalfW + 0.5f, by - kUp + 0.5f, 0.0f, static_cast<float>(best)};
+    }
+
+    void buildTables() {
+        // Angle k + 12 is opposite to k: same direction across the line.
+        for (int k = 0; k < kAngles; ++k) {
+            const double a = 2.0 * 3.14159265358979 * k / kAngles;
+            if (k < kHalf)
+                across_[k] = static_cast<int>(std::lround(2.5 * std::sin(a))) * kW + static_cast<int>(std::lround(2.5 * std::cos(a)));
+            for (int r = 0; r < kRadii; ++r)
+                circle_[r][k] = static_cast<int>(std::lround((kMinR + r) * std::sin(a))) * kW
+                              + static_cast<int>(std::lround((kMinR + r) * std::cos(a)));
+        }
+        tablesReady_ = true;
+    }
+
+    alignas(64) std::array<uint8_t, kW * 4> row_{};
+    std::array<uint8_t, kW * kH> bright_{}, red_{};
+    std::array<uint8_t, kHalf * kW * kH> ridge_{};
+    std::array<int, kHalf> across_{};
+    std::array<std::array<int, kAngles>, kRadii> circle_{};
+    bool tablesReady_ = false;
+
+    std::array<Bin, kBins> curve_{};
+    Offset live_{}, stray_{}, out_{};
+    Sight last_{};
+    int strays_ = 0;
+    bool firing_ = false, dotLately_ = false;
+    int64_t startUs_ = 0, lastUs_ = 0, lastRingUs_ = -kRingMemoryUs;
+
+    std::atomic<uint32_t> frames_{0}, rings_{0}, dots_{0};
+    std::atomic<float> settledY_{0.0f};
+    std::atomic<bool> learned_{false};
+};

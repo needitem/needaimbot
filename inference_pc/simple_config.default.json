@@ -20,6 +20,7 @@
     "body_aim_point": 0.15,
     "shoot_offset_x": 0.0,
     "shoot_offset_y": 0.0,
+    "shoot_offset_auto": false,
     "max_inflight_frames": 1,
     "frame_credit_depth": 2,
     "mouse_min_interval_ms": 0,

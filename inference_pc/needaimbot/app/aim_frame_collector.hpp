@@ -86,6 +86,10 @@ public:
             metaFile_.flush();
         }
 
+        if (diskNearlyFull()) {
+            std::cerr << "[AimCollect] Less than 20 GB of disk left, not recording" << std::endl;
+            return false;
+        }
         savedCount_.store(0, std::memory_order_relaxed);
         lastCaptureNs_.store(0, std::memory_order_relaxed);
         slotBusy_.store(false, std::memory_order_relaxed);
@@ -116,7 +120,7 @@ public:
         if (!enabled_.load(std::memory_order_relaxed)) return false;
         if (bufferIndex < 0 || !pinnedData || width == 0 || height == 0) return false;
         if (bytesPerPixel != 3 && bytesPerPixel != 4) return false;
-        if (savedCount_.load(std::memory_order_relaxed) >= maxFrames_) return false;
+        if (savedCount_.load(std::memory_order_relaxed) >= maxFrames_.load(std::memory_order_relaxed)) return false;
         if (slotBusy_.load(std::memory_order_acquire)) return false;
 
         const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -188,6 +192,12 @@ private:
         uint8_t buttons = 0;
         int movedX = 0, movedY = 0;
     };
+
+    bool diskNearlyFull() const {
+        std::error_code ec;
+        const auto space = std::filesystem::space(outputDir_, ec);
+        return !ec && space.available < 20ULL * 1000 * 1000 * 1000;
+    }
 
     int findNextIndex() const {
         int maxIdx = 0;
@@ -361,6 +371,12 @@ private:
                         metaFile_.flush();
                     }
                 }
+                if ((newCount % 1000) == 0 && diskNearlyFull()) {
+                    // tryHandOff() refuses further frames once the count is reached.
+                    maxFrames_.store(0, std::memory_order_relaxed);
+                    std::cerr << "\n[AimCollect] Less than 20 GB of disk left: recording stopped after "
+                              << newCount << " frames" << std::endl;
+                }
             }
         }
     }
@@ -372,7 +388,7 @@ private:
     std::ofstream metaFile_;
     float modelW_ = 320.0f;
     float modelH_ = 320.0f;
-    int maxFrames_ = 2000;
+    std::atomic<int> maxFrames_{2000};
     int64_t intervalNs_ = 200000000LL;
     int nextFileIndex_ = 1;
 
