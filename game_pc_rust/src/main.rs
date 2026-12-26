@@ -191,6 +191,40 @@ mod power_plan {
         fn LocalFree(hmem: *mut c_void) -> *mut c_void;
     }
 
+    impl Guid {
+        fn to_text(self) -> String {
+            let d = self.data4;
+            format!(
+                "{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+                self.data1, self.data2, self.data3, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]
+            )
+        }
+
+        fn from_text(text: &str) -> Option<Self> {
+            let hex: String = text.trim().chars().filter(|c| *c != '-').collect();
+            if hex.len() != 32 {
+                return None;
+            }
+            let v = u128::from_str_radix(&hex, 16).ok()?;
+            Some(Self {
+                data1: (v >> 96) as u32,
+                data2: (v >> 80) as u16,
+                data3: (v >> 64) as u16,
+                data4: (v as u64).to_be_bytes(),
+            })
+        }
+    }
+
+    fn note_path() -> String {
+        format!("{}power_plan_to_restore.txt", super::get_exe_directory())
+    }
+
+    /// The plan an earlier run did not get to restore, if any.
+    fn read_note() -> Option<Guid> {
+        Guid::from_text(&std::fs::read_to_string(note_path()).ok()?)
+            .filter(|g| *g != HIGH_PERF_GUID)
+    }
+
     static SAVED_SCHEME: Mutex<Option<Guid>> = Mutex::new(None);
     static NEEDS_RESTORE: AtomicBool = AtomicBool::new(false);
 
@@ -198,8 +232,10 @@ mod power_plan {
 
     impl PowerPlanGuard {
         /// Switch to High Performance for the lifetime of the streamer, saving
-        /// the current power plan so it is restored on exit. No-op if already
-        /// on High Performance or Ultimate Performance.
+        /// the current power plan so it is restored on exit. The plan is also
+        /// written to a file: if an earlier run was killed before it could restore,
+        /// High Performance is still active and the file says what to go back to.
+        /// Without such a file, High or Ultimate Performance is the user's choice.
         pub fn activate_high_performance() -> Self {
             unsafe {
                 let mut active_ptr: *mut Guid = std::ptr::null_mut();
@@ -212,18 +248,32 @@ mod power_plan {
                 let orig = *active_ptr;
                 LocalFree(active_ptr as *mut c_void);
 
+                if orig == HIGH_PERF_GUID {
+                    if let Some(left) = read_note() {
+                        if let Ok(mut slot) = SAVED_SCHEME.lock() {
+                            *slot = Some(left);
+                        }
+                        NEEDS_RESTORE.store(true, Ordering::SeqCst);
+                        println!("Power plan: High Performance left by an earlier run (will restore on exit)");
+                        return Self;
+                    }
+                }
                 if orig == HIGH_PERF_GUID || orig == ULTIMATE_PERF_GUID {
-                    println!("Power plan: already High/Ultimate Performance");
+                    println!("Power plan: already High/Ultimate Performance, leaving it");
                     return Self;
                 }
 
                 if let Ok(mut slot) = SAVED_SCHEME.lock() {
                     *slot = Some(orig);
                 }
+                if let Err(e) = std::fs::write(note_path(), orig.to_text()) {
+                    eprintln!("Warning: failed to note the power plan: {}", e);
+                }
                 if PowerSetActiveScheme(std::ptr::null_mut(), &HIGH_PERF_GUID) == 0 {
                     NEEDS_RESTORE.store(true, Ordering::SeqCst);
                     println!("Power plan: switched to High Performance (will restore on exit)");
                 } else {
+                    let _ = std::fs::remove_file(note_path());
                     eprintln!("Warning: failed to switch Windows power plan to High Performance");
                 }
             }
@@ -233,13 +283,16 @@ mod power_plan {
 
     /// Idempotent restore — safe to call from both `Drop` and `SetConsoleCtrlHandler`.
     pub fn restore() {
-        if !NEEDS_RESTORE.swap(false, Ordering::SeqCst) {
-            return;
-        }
+        // The lock is held until the plan is back: when Ctrl+C is restoring on its
+        // own thread, main() waits here instead of ending the process halfway.
         if let Ok(mut slot) = SAVED_SCHEME.lock() {
+            if !NEEDS_RESTORE.swap(false, Ordering::SeqCst) {
+                return;
+            }
             if let Some(orig) = slot.take() {
                 unsafe {
                     if PowerSetActiveScheme(std::ptr::null_mut(), &orig) == 0 {
+                        let _ = std::fs::remove_file(note_path());
                         println!("Power plan: restored previous Windows power plan");
                     } else {
                         eprintln!("Warning: failed to restore previous Windows power plan");
@@ -906,7 +959,8 @@ fn ctrlc_handler() -> Result<(), Box<dyn std::error::Error>> {
     unsafe extern "system" fn console_handler(ctrl_type: u32) -> i32 {
         RUNNING.store(false, Ordering::SeqCst);
         if ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT {
-            // Let main() exit cleanly and restore power plan + timer via Drop.
+            // Restore now, in case main() is slow to stop. It still exits cleanly.
+            power_plan::restore();
             return 1;
         }
         // CTRL_CLOSE_EVENT / CTRL_LOGOFF_EVENT / CTRL_SHUTDOWN_EVENT:
