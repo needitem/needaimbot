@@ -107,10 +107,12 @@ public:
             const uint8_t* p = row_.data();
             uint8_t* v = &bright_[y * kW];
             uint8_t* s = &red_[y * kW];
+            uint8_t* n = &green_[y * kW];
             for (int x = 0; x < kW; ++x, p += bpp) {
                 const int r = p[ri], g = p[1], b = p[bi], gb = std::max(g, b);
                 v[x] = static_cast<uint8_t>(std::max(r, gb));
                 s[x] = static_cast<uint8_t>(std::max(0, r - gb));
+                n[x] = static_cast<uint8_t>(g);
             }
         }
         if (dotFirst) {
@@ -127,7 +129,8 @@ private:
     static constexpr int kMinR = 9, kMaxR = 16, kRadii = kMaxR - kMinR + 1;
     static constexpr int kAngles = 24, kHalf = kAngles / 2;
     static constexpr float kRingScore = 0.80f;
-    static constexpr int kDotContrast = 35, kDotMaxArea = 22;
+    static constexpr int kDotContrast = 35, kDotTries = 4;
+    static constexpr float kDotMiddle = 0.15f;       // how much brighter the middle is, of the redness
     static constexpr int kFilledRed = 60;            // mean redness inside a ring: an icon, not a sight
     static constexpr int64_t kMaxGapUs = 150000, kRingMemoryUs = 3000000;
     static constexpr float kMaxSpeed = 150.0f;       // px/s
@@ -232,7 +235,8 @@ private:
         return n / static_cast<float>(kAngles) + sum / (400.0f * kAngles);
     }
 
-    // A small red spot, clearly redder than what is around it.
+    // A small red spot, clearly redder than what is around it. Armbands and muzzle
+    // flash are too, so the best few are checked for the look of a sight.
     Sight findDot() const {
         auto box = [&](int x, int y, int h) {
             int s = 0;
@@ -240,23 +244,69 @@ private:
                 for (int i = x - h; i <= x + h; ++i) s += red_[j * kW + i];
             return s;
         };
-        int best = 0, bx = 0, by = 0;
-        for (int y = kUp + kHighest; y <= kUp + kLowest; ++y) {
-            for (int x = kHalfW - kSideX; x <= kHalfW + kSideX; ++x) {
-                if (red_[y * kW + x] < kDotContrast) continue;
-                const int in = box(x, y, 1), mid = box(x, y, 2), out = box(x, y, 4);
-                const int c = in / 9 - (out - mid) / 56;
-                if (c > best) { best = c; bx = x; by = y; }
+        std::array<Spot, kDotTries> seen{};
+        for (int n = 0; n < kDotTries; ++n) {
+            Spot best{};
+            for (int y = kUp + kHighest; y <= kUp + kLowest; ++y) {
+                for (int x = kHalfW - kSideX; x <= kHalfW + kSideX; ++x) {
+                    if (red_[y * kW + x] < kDotContrast) continue;
+                    const bool tried = std::any_of(seen.begin(), seen.begin() + n, [&](const Spot& s) {
+                        return std::abs(s.x - x) <= 3 && std::abs(s.y - y) <= 3; });
+                    if (tried) continue;
+                    const int in = box(x, y, 1), mid = box(x, y, 2), out = box(x, y, 4);
+                    const int c = in / 9 - (out - mid) / 56;
+                    if (c > best.contrast) best = {x, y, c};
+                }
+            }
+            if (best.contrast < kDotContrast) return {};
+            if (looksLikeSight(best.x, best.y))
+                return {Kind::Dot, best.x - kHalfW + 0.5f, best.y - kUp + 0.5f, 0.0f, static_cast<float>(best.contrast)};
+            seen[n] = best;
+        }
+        return {};
+    }
+
+    struct Spot { int x = 0, y = 0, contrast = 0; };
+
+    // Round, 3 to 6 px, and paler in the middle than at its red rim.
+    bool looksLikeSight(int bx, int by) const {
+        constexpr int kReach = 8, kSide = 2 * kReach + 1;
+        int peak = 0, start = 0;
+        for (int y = by - 1; y <= by + 1; ++y)
+            for (int x = bx - 1; x <= bx + 1; ++x)
+                if (red_[y * kW + x] > peak) { peak = red_[y * kW + x]; start = (y - by + kReach) * kSide + x - bx + kReach; }
+        // The connected area at least half as red as the peak.
+        std::array<bool, kSide * kSide> in{};
+        std::array<int, kSide * kSide> todo;
+        int found = 1, x0 = kSide, x1 = 0, y0 = kSide, y1 = 0, sx = 0, sy = 0;
+        todo[0] = start;
+        in[start] = true;
+        for (int k = 0; k < found; ++k) {
+            const int x = todo[k] % kSide, y = todo[k] / kSide;
+            x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
+            if (x1 - x0 > 5 || y1 - y0 > 5) return false;
+            sx += x; sy += y;
+            for (int j = std::max(0, y - 1); j <= std::min(kSide - 1, y + 1); ++j) {
+                for (int i = std::max(0, x - 1); i <= std::min(kSide - 1, x + 1); ++i) {
+                    if (in[j * kSide + i] || red_[(by - kReach + j) * kW + bx - kReach + i] * 2 <= peak) continue;
+                    in[j * kSide + i] = true;
+                    todo[found++] = j * kSide + i;
+                }
             }
         }
-        if (best < kDotContrast) return {};
-        int peak = 0, area = 0;
-        for (int y = by - 1; y <= by + 1; ++y)
-            for (int x = bx - 1; x <= bx + 1; ++x) peak = std::max<int>(peak, red_[y * kW + x]);
-        for (int y = by - 8; y <= by + 8; ++y)
-            for (int x = bx - 8; x <= bx + 8; ++x) area += red_[y * kW + x] * 2 > peak;
-        if (area > kDotMaxArea) return {};
-        return {Kind::Dot, bx - kHalfW + 0.5f, by - kUp + 0.5f, 0.0f, static_cast<float>(best)};
+        const int w = x1 - x0 + 1, h = y1 - y0 + 1;
+        if (w < 3 || h < 3 || std::abs(w - h) > 1) return false;
+        const float cx = static_cast<float>(sx) / found, cy = static_cast<float>(sy) / found;
+        int middle = 0, rim = 0, nm = 0, nr = 0;
+        for (int y = static_cast<int>(cy) - 2; y <= static_cast<int>(cy) + 3; ++y) {
+            for (int x = static_cast<int>(cx) - 2; x <= static_cast<int>(cx) + 3; ++x) {
+                const float d = std::hypot(x - cx, y - cy);
+                const int g = green_[(by - kReach + y) * kW + bx - kReach + x];
+                if (d <= 1.0f) { middle += g; ++nm; }
+                else if (d > 1.3f && d <= 2.3f) { rim += g; ++nr; }
+            }
+        }
+        return nm && nr && static_cast<float>(middle) / nm - static_cast<float>(rim) / nr >= kDotMiddle * peak;
     }
 
     void buildTables() {
@@ -273,7 +323,7 @@ private:
     }
 
     alignas(64) std::array<uint8_t, kW * 4> row_{};
-    std::array<uint8_t, kW * kH> bright_{}, red_{};
+    std::array<uint8_t, kW * kH> bright_{}, red_{}, green_{};
     std::array<uint8_t, kHalf * kW * kH> ridge_{};
     std::array<int, kHalf> across_{};
     std::array<std::array<int, kAngles>, kRadii> circle_{};
