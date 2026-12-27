@@ -50,6 +50,7 @@ inference_pc/datasets/
 
 # ── Runtime perf logs ──
 perf_stats*.log
+inference_pc/logs/
 
 # ── TensorRT engines + bench logs ──
 engines/

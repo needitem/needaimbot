@@ -2,6 +2,7 @@
 # ── 실행 / 종료 ──────────────────────────────────────────────────
 #   실행        : ./needaimbot.sh            # 마지막에 쓴 프로필로 포그라운드 실행
 #   게임 지정   : ./needaimbot.sh apex       # 프로필 목록은 ./profile.sh
+#   화면        : 숫자 키로 총 바꾸기, l 로그 보기, q 끄기. 로그는 inference_pc/logs (최근 10개)
 #   종료        : Ctrl-C                      # 클럭 자동 복원됨
 #   백그라운드  : nohup ./needaimbot.sh >/tmp/needaimbot.log 2>&1 &
 #                 종료 시  →  pkill -INT -f build/bin/Release/simple_inference
@@ -12,6 +13,12 @@ cd "$(dirname "$(readlink -f "$0")")/inference_pc"  # 스크립트 위치 기준
 if [ $# -ge 1 ] && [[ "$1" != -* && "$1" != *.json ]]; then
     python3 ../tools/profile_store.py use "$1" || exit 1
     shift
+fi
+
+# 터미널에서 직접 켜면 메뉴 화면을 띄우고 로그는 파일로 보낸다. nohup 등에서는 로그를 그대로 출력한다.
+PANEL=""
+if [ -t 0 ] && [ -t 1 ] && [[ " $* " != *" --help "* && "$*" != *.json* ]]; then
+    PANEL=1
 fi
 
 # 세션 동안만 GPU/CPU 클럭을 최대로 고정 (지터 제거 + 추론 1.35ms 실현).
@@ -46,6 +53,23 @@ echo "[needaimbot] jetson_clocks 고정 완료"
 
 # 백그라운드 실행 + wait: 시그널이 스크립트에 전달되어 trap이 돌게 한다.
 # (포그라운드 exec이면 종료 후 복원 코드가 실행되지 않음)
-./build/bin/Release/simple_inference "$@" &
+if [ -z "$PANEL" ]; then
+    ./build/bin/Release/simple_inference "$@" &
+    INFER_PID=$!
+    wait "$INFER_PID"
+    exit $?
+fi
+
+mkdir -p logs
+ls -1t logs/needaimbot_*.log 2>/dev/null | tail -n +10 | xargs -r -d '\n' rm -f --
+LOG="$PWD/logs/needaimbot_$(date +%Y%m%d_%H%M%S).log"
+PROFILE=$(python3 -c 'import json; print(json.load(open("build/bin/Release/simple_config.json")).get("active_profile") or "default")')
+./build/bin/Release/simple_inference "$@" > "$LOG" 2>&1 < /dev/null &
 INFER_PID=$!
-wait "$INFER_PID"
+python3 -s -B -W ignore ../tools/panel.py "$INFER_PID" "$LOG" "$PROFILE" "$@"
+case $? in
+    0) exit 0 ;;                                # 사용자가 끔: trap이 프로그램을 끄고 클럭을 되돌린다
+    3) wait "$INFER_PID"; exit $? ;;            # 프로그램이 스스로 끝남
+    *) echo "[needaimbot] 메뉴 화면이 멈췄지만 프로그램은 계속 돕니다. 끄기: Ctrl-C, 로그: $LOG"
+       wait "$INFER_PID" ;;
+esac
