@@ -38,6 +38,8 @@ public:
     bool recoil_learn = false;
     // Follow the real sensitivity from the measured one while playing (sens_tracker.hpp).
     bool sens_adapt = false;
+    // Use fast_controller.cuh instead of PTOS+IMM. Needs a measured sensitivity.
+    bool fast_predict = false;
 
     static constexpr float kIouStickinessThreshold = 0.3f;
 
@@ -46,6 +48,7 @@ public:
 #define AIM_PARAM(name, type, def, key, desc) c.name = name;
 #include "aim_params.def"
         c.aim_y_scale = aim_y_scale;
+        c.fast_predict = fastPredictActive() ? 1.0f : 0.0f;
         if (!sens_measured) c.lead = 0.0f;
         return c;
     }
@@ -65,13 +68,15 @@ public:
     }
 
     bool recoilLearnActive() const { return recoil_learn && sens_measured; }
+    bool fastPredictActive() const { return fast_predict && sens_measured; }
     bool sensAdaptActive() const { return sens_adapt && sens_measured; }
 
     static bool isKey(const std::string& k) {
 #define AIM_PARAM(name, type, def, key, desc) if (k == key) return true;
 #include "aim_params.def"
         return k == "aim_y_scale" || k == "aim_hip_px_per_count" ||
-               k == "aim_recoil_learn" || k == "aim_sens_adapt";
+               k == "aim_recoil_learn" || k == "aim_sens_adapt" ||
+               k == "aim_fast_predict";
     }
 
     void load(const nlohmann::json& j) {
@@ -103,6 +108,7 @@ public:
 
         if (j.contains("aim_recoil_learn")) recoil_learn = j["aim_recoil_learn"].get<bool>();
         if (j.contains("aim_sens_adapt")) sens_adapt = j["aim_sens_adapt"].get<bool>();
+        if (j.contains("aim_fast_predict")) fast_predict = j["aim_fast_predict"].get<bool>();
 
         if (j.contains("aim_y_scale")) {
             aim_y_scale = std::clamp(j["aim_y_scale"].get<float>(), 0.0f, 4.0f);
@@ -117,6 +123,7 @@ public:
         j["aim_y_scale"] = aim_y_scale;
         if (recoil_learn) j["aim_recoil_learn"] = true;
         if (sens_adapt) j["aim_sens_adapt"] = true;
+        if (fast_predict) j["aim_fast_predict"] = true;
         if (sens_measured) {
             j["aim_px_per_count"] = px_per_count;
             j["aim_hip_px_per_count"] = hip_px_per_count;
@@ -151,6 +158,9 @@ public:
 #include "aim_params.def"
         std::cout << (any ? "" : " none") << std::endl;
         std::cout << "[Config] Vertical assist scale: " << aim_y_scale << std::endl;
+        std::cout << "[Config] Fast predictor: "
+                  << (fastPredictActive() ? "ON (replaces PTOS+IMM)" : fast_predict ? "OFF (measure the sensitivity first)" : "OFF")
+                  << std::endl;
         std::cout << "[Config] Recoil learning: "
                   << (recoilLearnActive() ? "ON" : recoil_learn ? "OFF (measure the sensitivity first)" : "OFF")
                   << std::endl;

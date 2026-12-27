@@ -332,6 +332,12 @@ __device__ __forceinline__ void immStepHyp(AimState* s, int h, float yx, float y
     storeImmHyp(s, h, b);
 }
 
+}  // namespace gpa
+
+#include "fast_controller.cuh"
+
+namespace gpa {
+
 __device__ __forceinline__ void computeAimMovement(
     float raw_center_x, float raw_center_y,
     float screen_center_x, float screen_center_y,
@@ -361,6 +367,31 @@ __device__ __forceinline__ void computeAimMovement(
     const float count_scale_y = movement_scale_y / px_per_count;
     const float zx = raw_center_x - screen_center_x - off_x;
     const float zy = raw_center_y - screen_center_y - off_y;
+
+    if (cfg.fast_predict != 0.0f) {
+        float fx = 0.0f, fy = 0.0f;
+        fastStep(s, (raw_center_x - screen_center_x) * movement_scale_x,
+                 (raw_center_y - screen_center_y) * movement_scale_y,
+                 cfg.shoot_offset_x, cfg.shoot_offset_y, fresh_track, class_changed,
+                 cfg.frame_dt, fx, fy);
+        s->has_track = 1;
+        out_dx = 0;
+        out_dy = 0;
+        if (cfg.aim_output_enabled == 0.0f) {
+            s->residual_x = 0.0f;
+            s->residual_y = 0.0f;
+        } else {
+            fx /= px_per_count;
+            fy *= cfg.aim_y_scale / px_per_count;
+            clampMaxStep(fx, fy, cfg.max_step / px_per_count);
+            out_dx = emitMouseDelta(fx, &s->residual_x);
+            out_dy = emitMouseDelta(fy, &s->residual_y);
+        }
+        s->fp_cum_x += static_cast<float>(out_dx) * px_per_count;
+        s->fp_cum_y += static_cast<float>(out_dy) * px_per_count;
+        pushInflight(s, static_cast<float>(out_dx), static_cast<float>(out_dy));
+        return;
+    }
 
     // --- Smith delay bank + 3-Model IMM update ---
     if (fresh_track) {

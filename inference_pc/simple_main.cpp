@@ -870,6 +870,10 @@ int main(int argc, char* argv[]) {
         // there is an estimate this is a no-op, so startup behaves as configured.
         // Quantised to 1% so a jittering estimate does not re-upload the struct every
         // frame (uploadRuntimeAimConfig skips unchanged ones).
+        // The fast predictor works in seconds, so it needs the real period either way.
+        // Rounded to 0.1 ms for the same reason.
+        if (framePeriodUsEma > 0.0)
+            frameAimConfig.frame_dt = static_cast<float>(std::round(framePeriodUsEma / 100.0) * 1e-4);
         if (cfg.aimRateAdaptive && framePeriodUsEma > 0.0 && cfg.aimTunedFps > 1.0f) {
             const double tunedPeriodUs = 1e6 / static_cast<double>(cfg.aimTunedFps);
             double r = std::clamp(framePeriodUsEma / tunedPeriodUs, kRateScaleMin, kRateScaleMax);

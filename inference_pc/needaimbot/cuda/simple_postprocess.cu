@@ -531,6 +531,7 @@ fusedPostprocessKernel(
         //   (t8 -3.5%), nothing regresses. It scales with how often detection
         //   drops, i.e. it pays most exactly when tracking is hardest.
         pushInflight(d_aim_state, 0.0f, 0.0f);
+        fastPush(d_aim_state, 0.0f, 0.0f, false);
         writeEmptyInferenceResult(d_inference_result);
         return;
     }
@@ -552,6 +553,7 @@ fusedPostprocessKernel(
         // frozen at ring lag 1 and the first frame of the NEXT target subtracted
         // motion the measurement had long since absorbed.
         pushInflight(d_aim_state, 0.0f, 0.0f);
+        fastPush(d_aim_state, 0.0f, 0.0f, false);
         writeEmptyInferenceResult(d_inference_result);
         return;
     }
