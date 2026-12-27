@@ -20,6 +20,7 @@ struct RuntimeOptions {
     bool hasCollectAimDir = false;
     int collectAimMaxFrames = 2000;
     int collectAimIntervalMs = 200;
+    bool noAim = false;      // --no-aim: ignore targets, only the gun recoil moves the mouse
     bool recordAim = false;  // --record-aim: every frame while aiming
     std::filesystem::path configPath;
     std::filesystem::path debugDir;
@@ -36,6 +37,7 @@ inline void printUsage(const char* exeName) {
               << "  --button-test        Print Makcu mouse button mask and exit with Ctrl+C\n"
               << "  --collect-calib DIR [N]  Save N received RGB frames to DIR for int8 calibration (default N=500)\n"
               << "  --measure-sens FILE  Record how far the view moves per mouse count (use tools/sens.py)\n"
+              << "  --no-aim             Do not aim at anything; only the recoil of ./gun.sh is cancelled\n"
               << "  --record-aim         Save every frame while aiming, for training (about 1.5 GB per 20000, stops at 20 GB free)\n"
               << "  --collect-aim [DIR] [MAX] [MS]\n"
               << "                       Collect frames + YOLO pseudo-labels ONLY while aiming\n"
@@ -51,6 +53,8 @@ inline bool parseRuntimeOptions(int argc, char* argv[], RuntimeOptions& options)
         const std::string arg = argv[i] ? argv[i] : "";
         if (arg == "--debug" || arg == "--debug-frame" || arg == "--debug-frames") {
             options.debugFrameDump = true;
+        } else if (arg == "--no-aim") {
+            options.noAim = true;
         } else if (arg == "--record-aim") {
             options.collectAim = options.recordAim = true;
             options.collectAimMaxFrames = 900000;  // file names have six digits

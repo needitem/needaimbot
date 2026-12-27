@@ -25,7 +25,7 @@ cd inference_pc
 ./build.sh
 ```
 
-> `./build.sh --clean`은 설정 파일과 배워 둔 반동까지 지웁니다. 먼저 `inference_pc/build/bin/Release/`의 `simple_config.json`과 `recoil_*.bin`을 복사해 두세요.
+> `./build.sh --clean`은 설정 파일까지 지웁니다. 먼저 `inference_pc/build/bin/Release/`의 `simple_config.json`을 복사해 두세요.
 
 Makcu를 쓸 수 있도록 권한을 한 번 설정합니다. 로그아웃했다가 다시 로그인하면 적용됩니다.
 
@@ -85,7 +85,7 @@ cargo build --release
 실행 중에는 상태가 한 줄로 나옵니다.
 
 ```
-[Simple] FPS:240.0 aim:ON shoot:OFF drop:0 recoil:94% gun1/2
+[Simple] FPS:240.0 aim:ON shoot:OFF drop:0
 ```
 
 | 표시 | 뜻 |
@@ -93,7 +93,6 @@ cargo build --release
 | `FPS` | 초당 처리한 화면 수. Game PC의 `TargetFPS`와 비슷하면 정상 |
 | `aim` / `shoot` | 조준 버튼 / 왼쪽 버튼을 누르고 있는지 |
 | `drop` | 놓친 화면 수. 계속 늘면 네트워크를 확인 |
-| `recoil` | 반동 보정 상태. 켠 프로필에서만 나옴 |
 
 ## 게임별 설정
 
@@ -116,7 +115,6 @@ cargo build --release
 | `aim_y_scale` | 세로 보정 세기. `1.0`이 기본, `0`이면 가로만 보정 |
 | `aim_lead` | 움직이는 표적을 앞서 가는 정도. 조준이 좌우로 떨리면 `0.5`로 낮춰 보세요 |
 | `aim_max_step` | 한 번에 움직이는 최대량. 가까이서 빠른 표적을 놓치면 `20`으로 올려 보세요 |
-| `aim_recoil_learn` | 반동 보정 켜기(`true`) / 끄기(`false`) |
 | `aim_sens_adapt` | 조준경을 바꿔 감도가 커져도 자동으로 맞추기(`true`) / 끄기(`false`) |
 
 나머지 설정은 [설정 설명서](inference_pc/CONFIG_REFERENCE.md)에 있습니다.
@@ -138,6 +136,29 @@ cargo build --release
 ./measure_sens.sh apex show           # 저장된 값 보기
 ./measure_sens.sh apex scale 2.0 1.5  # 게임 감도를 2.0에서 1.5로 바꿨을 때, 재지 않고 계산
 ```
+
+## 총별 반동
+
+적이 안 보일 때 쏘면, 총마다 재 둔 반동만큼 화면을 내립니다. 적이 보이면 조준 제어가 반동까지 잡으므로 더 내리지 않습니다. 우클릭으로 조준하고 쏠 때만 동작합니다.
+
+```bash
+./gun.sh list              # 잰 총과 지금 쓰는 총
+./gun.sh use "폭파 AKM"    # 총 고르기. 실행 중에도 바로 바뀜
+./gun.sh off               # 끄기
+```
+
+새 총 재기:
+
+1. `./gun.sh off`를 하고 `./needaimbot.sh 게임이름 --no-aim --record-aim`으로 켭니다. `--no-aim`은 조준을 끄고 켭니다.
+2. 사람이 없는 벽을 조준하고, **마우스를 움직이지 않고** 탄창 끝까지 5번 쏩니다. 매번 조준을 풀고 2초 쉽니다.
+3. 프로그램을 끄고 `./gun.sh measure "총 이름"`을 실행합니다.
+4. `./needaimbot.sh 게임이름 --no-aim --record-aim`으로 켜서 똑같이 쏴 봅니다. 화면이 조금 뜨거나 내려가면 `./gun.sh tune "총 이름"`으로 맞춥니다.
+
+- 쏘는 동안 손으로 마우스를 내리지 마세요. 반동을 두 번 내리게 됩니다.
+- 배율이나 부착물, 게임 감도를 바꾸면 다시 재야 합니다.
+- 총을 바꾼 것을 프로그램이 알지 못합니다. 다른 총을 들면 `use`로 바꾸거나 `off`로 끄세요.
+
+<!-- 반동 학습은 없앰 (2026-12-27): 실전에서 반동이 매번 달라 효과가 없었고, 표적이 없을 때 직전 총의 값으로 너무 내렸음. 코드는 주석으로 남아 있음.
 
 ## 반동 보정
 
@@ -170,6 +191,8 @@ cargo build --release
   ./profile.sh forget-recoil apex
   ```
 
+-->
+
 ## 문제 해결
 
 | 증상 | 확인할 것 |
@@ -179,7 +202,7 @@ cargo build --release
 | FPS가 0 | Game PC 스트리머가 켜져 있는지, `InferenceIP`가 맞는지, UDP 5007 포트가 막혀 있지 않은지 확인. 그래도 안 되면 `PacketPayloadBytes`를 `1400`으로 낮춤 |
 | 조준이 표적을 지나치거나 떨림 | 감도를 다시 측정. 그래도 떨리면 `aim_lead`를 `0.5`로 낮춤 |
 | 조준이 너무 약하거나 느림 | 감도를 쟀는지 `./measure_sens.sh 게임이름 show`로 확인 |
-| 연사할 때 조준점이 표적 아래로 내려감 | 손으로 당기고 있지 않은지 확인. 계속되면 `forget-recoil`로 지우고 다시 배우게 함 |
+| 연사할 때 조준점이 표적 아래로 내려감 | 손으로 당기고 있지 않은지, `./gun.sh list`의 총이 지금 든 총과 같은지 확인 |
 | 감도 측정에서 `결과가 불안정함` | 무늬가 더 뚜렷한 곳을 보고, 재는 동안 마우스와 캐릭터를 움직이지 않기 |
 
 ## License

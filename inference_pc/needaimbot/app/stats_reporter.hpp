@@ -28,7 +28,8 @@
 #include "../capture/udp_capture.h"
 #include "../mouse/MakcuConnection.h"
 #include "../mouse/controller.h"     // button masks, MouseController
-#include "../mouse/recoil_learner.hpp"
+// #include "../mouse/recoil_learner.hpp"
+#include "../mouse/gun_recoil.hpp"
 #include "../mouse/sens_tracker.hpp"
 
 // One stat window's submit-side counters, snapshotted (and reset) by main()
@@ -52,8 +53,9 @@ public:
                   UDPCapture& udpCapture, gpa::SimpleInference& inference,
                   controller::MouseController& movementController,
                   MakcuConnection& makcu, PerfLogWriter& perfLog,
-                  const RecoilLearner* recoil = nullptr,
-                  const SensTracker* sens = nullptr)
+                  // const RecoilLearner* recoil = nullptr,
+                  const SensTracker* sens = nullptr,
+                  const GunRecoil* gun = nullptr)
         : cfg_(cfg)
         , intervalMs_(std::clamp(cfg.perfStatsIntervalMs, 250, 10000))
         , udpCapture_(udpCapture)
@@ -61,8 +63,9 @@ public:
         , movementController_(movementController)
         , makcu_(makcu)
         , perfLog_(perfLog)
-        , recoil_(recoil)
+        // , recoil_(recoil)
         , sens_(sens)
+        , gun_(gun)
         , lastStatTime_(windowStart)
         , lastUdpReceived_(udpCapture.GetReceivedFrameCount())
         , lastUdpDropped_(udpCapture.GetDroppedFrameCount())
@@ -131,13 +134,19 @@ public:
                << " aim:" << (aimActive ? "ON" : "OFF")
                << " shoot:" << (shootActive ? "ON" : "OFF")
                << " drop:" << udpDroppedDelta;
-        if (recoil_) {
-            // Confidence of the pattern used last, and which of the known guns it is.
-            const auto r = recoil_->summary();
-            status << " recoil:";
-            if (r.patterns == 0) status << "learning";
-            else if (r.active == 0) status << "ready(" << r.patterns << ")";  // loaded, not fired yet
-            else status << r.confidencePct << "% gun" << r.active << "/" << r.patterns;
+        // recoil learning: disabled, see simple_main.cpp
+        // if (recoil_) {
+            // // Confidence of the pattern used last, and which of the known guns it is.
+            // const auto r = recoil_->summary();
+            // status << " recoil:";
+            // if (r.patterns == 0) status << "learning";
+            // else if (r.active == 0) status << "ready(" << r.patterns << ")";  // loaded, not fired yet
+            // else status << r.confidencePct << "% gun" << r.active << "/" << r.patterns;
+        // }
+
+        if (gun_) {
+            const std::string name = gun_->active();
+            if (!name.empty()) status << " gun:" << name;
         }
 
         if (sens_) {
@@ -229,8 +238,9 @@ private:
     controller::MouseController& movementController_;
     MakcuConnection& makcu_;
     PerfLogWriter& perfLog_;
-    const RecoilLearner* recoil_;
+    // const RecoilLearner* recoil_;
     const SensTracker* sens_;
+    const GunRecoil* gun_;
 
     TimePoint lastStatTime_;
     uint64_t lastUdpReceived_;

@@ -66,7 +66,6 @@
             "shoot_offset_y": -7,
             "aim_px_per_count": 0.74,
             "aim_hip_px_per_count": 0.6281,
-            "aim_recoil_learn": true,
             "aim_sens_adapt": true,
             "shoot_offset_auto": true,
             "aim_fast_predict": true

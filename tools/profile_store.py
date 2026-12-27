@@ -10,7 +10,6 @@
                                        값 바꾸기 (생략하면 현재 프로필)
   ./profile.sh unset conf_threshold [apex]
                                        프로필에서 빼고 공통 값을 쓰기
-  ./profile.sh forget-recoil [apex]    배워서 저장해 둔 반동을 지우기 (프로그램을 끈 뒤에)
 
 설정 파일: inference_pc/build/bin/Release/simple_config.json
 """
@@ -104,13 +103,14 @@ def main(a):
         name = pick(d, a[1] if len(a) == 2 else None)
         print(name)
         print(json.dumps(profiles(d)[name], indent=4, ensure_ascii=False))
-    elif cmd == "forget-recoil" and len(a) <= 2:
-        name = pick(d, a[1] if len(a) == 2 else None)
-        try:
-            os.remove(os.path.join(os.path.dirname(CFG), "recoil_%s.bin" % name))
-            print("%s: 저장된 반동을 지웠습니다." % name)
-        except FileNotFoundError:
-            print("%s: 저장된 반동이 없습니다." % name)
+    # 반동 학습을 없애서 쓰지 않음 (2026-12-27, 이유는 simple_main.cpp). 되살리려면 known에 "aim_recoil_learn": False도 넣을 것
+    # elif cmd == "forget-recoil" and len(a) <= 2:
+    #     name = pick(d, a[1] if len(a) == 2 else None)
+    #     try:
+    #         os.remove(os.path.join(os.path.dirname(CFG), "recoil_%s.bin" % name))
+    #         print("%s: 저장된 반동을 지웠습니다." % name)
+    #     except FileNotFoundError:
+    #         print("%s: 저장된 반동이 없습니다." % name)
     elif (cmd == "set" and len(a) in (3, 4)) or (cmd == "unset" and len(a) in (2, 3)):
         n = 3 if cmd == "set" else 2
         name, key = pick(d, a[n] if len(a) > n else None), a[1]
@@ -119,7 +119,7 @@ def main(a):
             if p.pop(key, None) is None:
                 sys.exit("%s 프로필에 %s 항목이 없습니다." % (name, key))
         else:
-            known = {**aim_defaults(), SENS[1]: 0.0, "aim_y_scale": 1.0, "aim_recoil_learn": False, "aim_sens_adapt": False, "aim_fast_predict": False, "shoot_offset_auto": False, "shoot_offset_auto_delay_ms": 250, **{k: v for k, v in d.items() if k not in ("profiles", "active_profile")}}
+            known = {**aim_defaults(), SENS[1]: 0.0, "aim_y_scale": 1.0, "aim_sens_adapt": False, "aim_fast_predict": False, "shoot_offset_auto": False, "shoot_offset_auto_delay_ms": 250, **{k: v for k, v in d.items() if k not in ("profiles", "active_profile")}}
             if key not in known:
                 sys.exit("모르는 항목입니다: %s" % key)
             try:

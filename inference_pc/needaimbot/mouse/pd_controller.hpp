@@ -33,9 +33,10 @@ public:
     // False until a sensitivity is configured. The extra frame of prediction
     // (lead) overshoots when the loop gain is unknown, so it stays off until then.
     bool sens_measured = false;
-    // Learn each gun's vertical recoil while playing and cancel it in advance
-    // (recoil_learner.hpp). Host side only; needs a measured sensitivity.
-    bool recoil_learn = false;
+    // recoil learning: disabled, see simple_main.cpp
+    // // Learn each gun's vertical recoil while playing and cancel it in advance
+    // // (recoil_learner.hpp). Host side only; needs a measured sensitivity.
+    // bool recoil_learn = false;
     // Follow the real sensitivity from the measured one while playing (sens_tracker.hpp).
     bool sens_adapt = false;
     // Use fast_controller.cuh instead of PTOS+IMM. Needs a measured sensitivity.
@@ -67,7 +68,7 @@ public:
         return (ads || hip_px_per_count <= 0.0f) ? px_per_count : hip_px_per_count;
     }
 
-    bool recoilLearnActive() const { return recoil_learn && sens_measured; }
+    // bool recoilLearnActive() const { return recoil_learn && sens_measured; }
     bool fastPredictActive() const { return fast_predict && sens_measured; }
     bool sensAdaptActive() const { return sens_adapt && sens_measured; }
 
@@ -75,7 +76,7 @@ public:
 #define AIM_PARAM(name, type, def, key, desc) if (k == key) return true;
 #include "aim_params.def"
         return k == "aim_y_scale" || k == "aim_hip_px_per_count" ||
-               k == "aim_recoil_learn" || k == "aim_sens_adapt" ||
+               /* k == "aim_recoil_learn" || */ k == "aim_sens_adapt" ||
                k == "aim_fast_predict";
     }
 
@@ -106,7 +107,7 @@ public:
             }
         }
 
-        if (j.contains("aim_recoil_learn")) recoil_learn = j["aim_recoil_learn"].get<bool>();
+        // if (j.contains("aim_recoil_learn")) recoil_learn = j["aim_recoil_learn"].get<bool>();
         if (j.contains("aim_sens_adapt")) sens_adapt = j["aim_sens_adapt"].get<bool>();
         if (j.contains("aim_fast_predict")) fast_predict = j["aim_fast_predict"].get<bool>();
 
@@ -121,7 +122,7 @@ public:
 #define AIM_PARAM(name, type, def, key, desc) if (name != def) j[key] = name;
 #include "aim_params.def"
         j["aim_y_scale"] = aim_y_scale;
-        if (recoil_learn) j["aim_recoil_learn"] = true;
+        // if (recoil_learn) j["aim_recoil_learn"] = true;
         if (sens_adapt) j["aim_sens_adapt"] = true;
         if (fast_predict) j["aim_fast_predict"] = true;
         if (sens_measured) {
@@ -161,9 +162,9 @@ public:
         std::cout << "[Config] Fast predictor: "
                   << (fastPredictActive() ? "ON (replaces PTOS+IMM)" : fast_predict ? "OFF (measure the sensitivity first)" : "OFF")
                   << std::endl;
-        std::cout << "[Config] Recoil learning: "
-                  << (recoilLearnActive() ? "ON" : recoil_learn ? "OFF (measure the sensitivity first)" : "OFF")
-                  << std::endl;
+        // std::cout << "[Config] Recoil learning: "
+                  // << (recoilLearnActive() ? "ON" : recoil_learn ? "OFF (measure the sensitivity first)" : "OFF")
+                  // << std::endl;
         std::cout << "[Config] Sensitivity tracking: "
                   << (sensAdaptActive() ? "ON" : sens_adapt ? "OFF (measure the sensitivity first)" : "OFF")
                   << std::endl;

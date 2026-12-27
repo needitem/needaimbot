@@ -27,9 +27,16 @@
 #include "needaimbot/mouse/MakcuConnection.h"
 #include "needaimbot/mouse/controller.h"
 #include "needaimbot/mouse/pd_controller.hpp"
-#include "needaimbot/mouse/recoil_learner.hpp"
+// Recoil learning is disabled (2026-12-27). Sprays seen in matches mix several guns
+// and the hand, so what it learned explained 0-2% of the next spray, replays
+// scored the same without it, and with no target in sight it kept pulling the view
+// down by the pattern of the last gun, too far after changing guns. To bring it back,
+// uncomment every part marked "recoil learning" here, in pd_controller.hpp,
+// stats_reporter.hpp and tools/profile_store.py.
+// #include "needaimbot/mouse/recoil_learner.hpp"
+#include "needaimbot/mouse/gun_recoil.hpp"  // measured per gun, replaces the learning
 #include "needaimbot/mouse/reticle_tracker.hpp"
-#include "needaimbot/mouse/recoil_store.hpp"
+// #include "needaimbot/mouse/recoil_store.hpp"  // recoil learning
 #include "needaimbot/mouse/sens_tracker.hpp"
 #include "needaimbot/app/engine_locator.hpp"
 #include "needaimbot/app/runtime_options.hpp"
@@ -70,9 +77,12 @@ struct CallbackContext {
     // Optional aim-active frame collector (nullptr = off). Not owned; lives in main().
     AimFrameCollector* aimCollector = nullptr;
 
-    // Recoil feed-forward (nullptr = off). Not owned; lives in main(). Only the
-    // completion worker steps it.
-    RecoilLearner* recoil = nullptr;
+    // // Recoil feed-forward (nullptr = off). Not owned; lives in main(). Only the
+    // // completion worker steps it.
+    // RecoilLearner* recoil = nullptr;
+
+    // Measured recoil of the chosen gun (nullptr = off). Not owned; lives in main().
+    GunRecoil* gun = nullptr;
 
     // Real sensitivity against the measured one (nullptr = off). Same ownership.
     SensTracker* sens = nullptr;
@@ -182,9 +192,30 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
     const bool emitMove = (result.outputEnabled != 0);
 
     const bool controllerMoves = emitMove && result.hasTarget;
-    int recoilDy = 0;
-    if (ctx->recoil) {
-        RecoilLearner::Frame f;
+    // recoil learning:
+    // int recoilDy = 0;
+    // if (ctx->recoil) {
+        // RecoilLearner::Frame f;
+        // f.captureUs = ticket->captureUnixMicros != 0
+            // ? static_cast<int64_t>(ticket->captureUnixMicros)
+            // : std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count();
+        // f.aiming = ticket->aimingAtSubmit;
+        // f.firing = controller::maskShooting(ticket->buttonMaskAtSubmit);
+        // f.ads = controller::maskAds(ticket->buttonMaskAtSubmit);
+        // f.hasTarget = result.hasTarget != 0;
+        // f.classId = result.targetClassId;
+        // f.centerX = 0.5f * (result.targetX1 + result.targetX2) * result.movementScaleX;
+        // f.top = result.targetY1 * result.movementScaleY;
+        // f.bottom = result.targetY2 * result.movementScaleY;
+        // f.viewHeight = static_cast<float>(ticket->height);
+        // f.controllerDy = controllerMoves ? result.movement.dy : 0;
+        // f.pxPerCount = ticket->pxPerCount;
+        // recoilDy = ctx->recoil->step(f);
+    // }
+
+    GunRecoil::Move gunMove;
+    if (ctx->gun) {
+        GunRecoil::Frame f;
         f.captureUs = ticket->captureUnixMicros != 0
             ? static_cast<int64_t>(ticket->captureUnixMicros)
             : std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count();
@@ -192,14 +223,8 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
         f.firing = controller::maskShooting(ticket->buttonMaskAtSubmit);
         f.ads = controller::maskAds(ticket->buttonMaskAtSubmit);
         f.hasTarget = result.hasTarget != 0;
-        f.classId = result.targetClassId;
-        f.centerX = 0.5f * (result.targetX1 + result.targetX2) * result.movementScaleX;
-        f.top = result.targetY1 * result.movementScaleY;
-        f.bottom = result.targetY2 * result.movementScaleY;
-        f.viewHeight = static_cast<float>(ticket->height);
-        f.controllerDy = controllerMoves ? result.movement.dy : 0;
         f.pxPerCount = ticket->pxPerCount;
-        recoilDy = ctx->recoil->step(f);
+        gunMove = ctx->gun->step(f);
     }
 
     if (ctx->sens && ticket->captureUnixMicros != 0) {
@@ -216,7 +241,7 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
         f.x = 0.5f * (x1 + x2);
         f.y = 0.5f * (y1 + y2);
         f.dx = controllerMoves ? result.movement.dx : 0;
-        f.dy = (controllerMoves ? result.movement.dy : 0) + recoilDy;
+        f.dy = (controllerMoves ? result.movement.dy : 0) /* + recoilDy */;
         f.measuredPx = ticket->measuredPxPerCount;
         ctx->sens->step(f);
     }
@@ -225,11 +250,15 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
         // Inference is done - hand the result off to the controller, which
         // decides how to turn it into physical mouse motion. (The static shoot-
         // offset aim-shift lives in the GPU controller's error term, not here.)
-        ctx->controller->submitAimMovement(result.movement.dx, result.movement.dy + recoilDy);
-    } else if (recoilDy != 0) {
-        // The target was missed for a frame or two mid-spray; the gun still kicks.
-        ctx->controller->submitAimMovement(0, recoilDy);
+        ctx->controller->submitAimMovement(result.movement.dx, result.movement.dy /* + recoilDy */);
+    } else if (gunMove.dx != 0 || gunMove.dy != 0) {
+        ctx->controller->submitAimMovement(gunMove.dx, gunMove.dy);
     }
+    // recoil learning:
+    // else if (recoilDy != 0) {
+    //     // The target was missed for a frame or two mid-spray; the gun still kicks.
+    //     ctx->controller->submitAimMovement(0, recoilDy);
+    // }
 
     // Optional aim-active frame collection: runs strictly AFTER submitAimMovement()
     // so zero latency is added to mouse actuation. Uses aimingAtSubmit (not emitMove)
@@ -241,8 +270,8 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
                                           ticket->bytesPerPixel, ticket->pixelFormat,
                                           result, ticket->captureUnixMicros,
                                           ticket->buttonMaskAtSubmit,
-                                          controllerMoves ? result.movement.dx : 0,
-                                          (controllerMoves ? result.movement.dy : 0) + recoilDy)) {
+                                          controllerMoves ? result.movement.dx : gunMove.dx,
+                                          (controllerMoves ? result.movement.dy : gunMove.dy) /* + recoilDy */)) {
             ticket->bufferIndex = -1;  // AimFrameCollector now owns ReleaseFrame()
         }
     }
@@ -328,6 +357,12 @@ int main(int argc, char* argv[]) {
         } else {
             std::cerr << "[Config] Warning: failed to save " << configPathStr << std::endl;
         }
+    }
+
+    // After the save above, so that it never reaches the file. No score is over 1.
+    if (runtimeOptions.noAim) {
+        cfg.confThreshold = 2.0f;
+        std::cout << "[Config] --no-aim: targets are ignored, only the gun recoil is cancelled" << std::endl;
     }
 
     DebugFrameDumper debugFrameDumper;
@@ -449,25 +484,32 @@ int main(int argc, char* argv[]) {
     }
     std::unique_ptr<ReticleTracker> reticleTracker;  // used by the submit path only, under submitMutex
     if (cfg.shootOffsetAuto) reticleTracker = std::make_unique<ReticleTracker>(cfg.shootOffsetAutoDelayMs);
-    std::unique_ptr<RecoilLearner> recoilLearner;
-    std::filesystem::path recoilPath;
-    if (cfg.pd.recoilLearnActive()) {
-        recoilLearner = std::make_unique<RecoilLearner>();
-        callbackCtx.recoil = recoilLearner.get();
-        recoilPath = recoil_store::pathFor(configPath, cfg.activeProfile);
-        switch (recoil_store::load(recoilPath, *recoilLearner)) {
-            case recoil_store::LoadResult::Loaded:
-                std::cout << "[Recoil] Loaded " << recoilLearner->summary().patterns << " pattern(s) from "
-                          << recoilPath.string() << std::endl;
-                break;
-            case recoil_store::LoadResult::Rejected:
-                std::cerr << "[Recoil] " << recoilPath.string()
-                          << " is damaged or from another version - starting empty" << std::endl;
-                break;
-            case recoil_store::LoadResult::None:
-                break;
-        }
+    std::unique_ptr<GunRecoil> gunRecoil;
+    if (repoRoot && cfg.pd.sens_measured) {
+        const std::string name = cfg.activeProfile.empty() ? "default" : cfg.activeProfile;
+        gunRecoil = std::make_unique<GunRecoil>(*repoRoot / "guns" / (name + ".json"));
+        callbackCtx.gun = gunRecoil.get();
     }
+    // recoil learning:
+    // std::unique_ptr<RecoilLearner> recoilLearner;
+    // std::filesystem::path recoilPath;
+    // if (cfg.pd.recoilLearnActive()) {
+        // recoilLearner = std::make_unique<RecoilLearner>();
+        // callbackCtx.recoil = recoilLearner.get();
+        // recoilPath = recoil_store::pathFor(configPath, cfg.activeProfile);
+        // switch (recoil_store::load(recoilPath, *recoilLearner)) {
+            // case recoil_store::LoadResult::Loaded:
+                // std::cout << "[Recoil] Loaded " << recoilLearner->summary().patterns << " pattern(s) from "
+                          // << recoilPath.string() << std::endl;
+                // break;
+            // case recoil_store::LoadResult::Rejected:
+                // std::cerr << "[Recoil] " << recoilPath.string()
+                          // << " is damaged or from another version - starting empty" << std::endl;
+                // break;
+            // case recoil_store::LoadResult::None:
+                // break;
+        // }
+    // }
 
     // Optional aim-active frame collector (--collect-aim). Declared after
     // udpCapture so its destructor also stops before pinned buffers are freed.
@@ -602,7 +644,7 @@ int main(int argc, char* argv[]) {
     uint32_t nextCreditMinFrameId = 0;
     PerfWindowStats perfWindow;
     StatsReporter statsReporter(cfg, statsWindowStart, udpCapture, inference,
-                                movementController, makcu, perfLog, recoilLearner.get(), sensTracker.get());
+                                movementController, makcu, perfLog, /* recoilLearner.get(), */ sensTracker.get(), gunRecoil.get());
     bool graphCaptureFailedForShape = false;
     unsigned int failedGraphW = 0;
     unsigned int failedGraphH = 0;
@@ -1174,6 +1216,7 @@ int main(int argc, char* argv[]) {
         // while holding submitMutex, so read-and-reset them under the same
         // lock for a mutually consistent snapshot).
         if (statsReporter.due(now)) {
+            if (gunRecoil) gunRecoil->reloadIfChanged();  // the gun was switched
             StatsWindow statsWindow;
             {
                 std::lock_guard<std::mutex> lock(submitMutex);
@@ -1247,17 +1290,18 @@ int main(int argc, char* argv[]) {
         if (s.learned) std::cout << ", sits " << std::lround(-s.settledY) << " px above the middle";
         std::cout << std::endl;
     }
-    if (recoilLearner && !recoilPath.empty()) {
-        if (!recoilLearner->learned()) {
-            std::cout << "\n[Recoil] Nothing new learned, file unchanged. Learning needs 0.2 s or more of"
-                         " fire at a detected target with an aim button held." << std::endl;
-        } else if (recoil_store::save(recoilPath, *recoilLearner)) {
-            std::cout << "\n[Recoil] Saved " << recoilLearner->summary().patterns << " pattern(s) to "
-                      << recoilPath.string() << std::endl;
-        } else {
-            std::cerr << "\n[Recoil] Could not write " << recoilPath.string() << std::endl;
-        }
-    }
+    // recoil learning:
+    // if (recoilLearner && !recoilPath.empty()) {
+        // if (!recoilLearner->learned()) {
+            // std::cout << "\n[Recoil] Nothing new learned, file unchanged. Learning needs 0.2 s or more of"
+                         // " fire at a detected target with an aim button held." << std::endl;
+        // } else if (recoil_store::save(recoilPath, *recoilLearner)) {
+            // std::cout << "\n[Recoil] Saved " << recoilLearner->summary().patterns << " pattern(s) to "
+                      // << recoilPath.string() << std::endl;
+        // } else {
+            // std::cerr << "\n[Recoil] Could not write " << recoilPath.string() << std::endl;
+        // }
+    // }
 
     return 0;
 }

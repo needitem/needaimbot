@@ -1,5 +1,7 @@
 #pragma once
 
+// NOT USED since 2026-12-27: see the note at the includes of simple_main.cpp.
+
 // RecoilLearner: learns each gun's vertical recoil during normal play and emits
 // the matching downward move just before the kick becomes visible.
 //
