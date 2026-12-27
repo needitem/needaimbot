@@ -8,6 +8,9 @@
                                      녹화에서 반동을 재서 저장하고 고르기 (기본: 마지막 녹화)
   ./gun.sh tune "폭파 AKM" [녹화폴더]
                                      반동을 내리며 쏜 녹화에서 남은 만큼을 재서 값을 고치기
+  ./gun.sh sight "폭파 AKM" 녹화폴더 [녹화폴더...]
+                                     쏘는 동안 조준점이 화면 중심에서 벗어나는 위치만 다시 재기
+                                     (measure 가 함께 재므로 보통은 필요 없음)
   ./gun.sh remove "폭파 AKM"
 
 재는 방법: ./gun.sh off 를 하고 ./needaimbot.sh 게임 --no-aim --record-aim 으로 켠다.
@@ -171,14 +174,83 @@ def track(paths, still):
     return pos, sure, overlap(paths, pos, still)
 
 
-def tracks_of(folder, need=1.0, least=3):
-    """Every aimed spray: (time, scene path in px, counts sent before each frame)"""
-    import numpy as np
+SIGHT_STEP, SIGHT_BINS = 0.05, 12     # then one value for the rest of the spray
+
+
+def red_spots(paths, t):
+    """Small red spots near the middle, as (time, x, y) from the middle: the sight, and some sparks."""
+    import cv2, numpy as np
+    cv2.setNumThreads(1)
+    out = []
+    for p, x in zip(paths, t):
+        im = cv2.imread(p).astype(int)
+        h, w = im.shape[:2]
+        b, g, r = (im[..., i] for i in range(3))
+        red = ((r - g > 60) & (r - b > 50) & (r > 140)).astype(np.uint8)
+        n, _, s, c = cv2.connectedComponentsWithStats(cv2.dilate(red, np.ones((2, 2), np.uint8)), connectivity=8)
+        for i in range(1, n):
+            cx, cy = c[i][0] - w / 2, c[i][1] - h / 2
+            if 5 <= s[i, 4] <= 150 and max(s[i, 2], s[i, 3]) <= 15 and abs(cx) <= 30 and abs(cy) <= 50:
+                out.append((x, cx, cy))
+    return np.array(out).reshape(-1, 3)
+
+
+def sight_of(sprays):
+    """Path of the sight while firing, from [(files, times)]: (x, y), or None if it cannot be told."""
+    import cv2, numpy as np
     from multiprocessing import Pool
+    with Pool(min(5, len(sprays))) as pool:
+        found = pool.starmap(red_spots, sprays, chunksize=1)
+    rest = []
+    for (_, t), A in zip(sprays, found):
+        # The sight keeps to one place, sparks and blood do not
+        m = A[(A[:, 0] > .3) & (A[:, 0] < 2.2)]
+        H = np.histogram2d(m[:, 1], m[:, 2], bins=[np.arange(-30, 31, 3), np.arange(-51, 52, 3)])[0]
+        H = cv2.blur(H, (3, 3))
+        i, j = np.unravel_index(H.argmax(), H.shape)
+        near = m[(abs(m[:, 1] + 28.5 - 3 * i) < 14) & (abs(m[:, 2] + 49.5 - 3 * j) < 14)]
+        if len(set(near[:, 0])) > .5 * ((t > .3) & (t < 2.2)).sum() > 5:
+            rest.append(np.median(near[:, 1:], 0))
+    if len(rest) < max(2, .6 * len(sprays)):
+        return None
+    mid = np.median(rest, 0)
+    if (abs(np.array(rest) - mid).max(1) < 6).sum() < max(2, .6 * len(sprays)):
+        return None
+    A = np.vstack(found)
+    A = A[(abs(A[:, 1] - mid[0]) < 14) & (abs(A[:, 2] - mid[1]) < 20)]
+    path = []
+    for k in range(SIGHT_BINS):
+        m = A[(A[:, 0] >= k * SIGHT_STEP) & (A[:, 0] < (k + 1) * SIGHT_STEP), 1:]
+        path.append(np.median(m, 0) if len(m) >= 5 else path[-1] if path else mid)
+    path = np.array(path + [mid])
+    path[1:-1] = (path[:-2] + 2 * path[1:-1] + path[2:]) / 4
+    return path.T if abs(path).max() <= 44 else None
+
+
+def put_sight(gun, sight):
+    for k in ("sight_ms", "sight_x", "sight_y"):
+        gun.pop(k, None)
+    if sight is None:
+        print("조준점 위치는 재지 못했습니다. 조준 높이는 기본값(shoot_offset)을 씁니다.")
+        return
+    gun["sight_ms"] = round(SIGHT_STEP * 1000)
+    gun["sight_x"], gun["sight_y"] = ([round(float(v), 1) for v in p] for p in sight)
+    print("조준점: 쏘는 동안 화면 중심에서 %s" % where(gun))
+
+
+def where(gun):
+    y = round(gun["sight_y"][-1])
+    return "%dpx %s" % (abs(y), "아래" if y > 0 else "위") if y else "중심"
+
+
+def sprays_of(folder, need, least):
+    """Every aimed spray: (files, times, counts sent before each frame)"""
+    import numpy as np
     with open(os.path.join(folder, "meta.csv")) as f:
-        rows = list(csv.DictReader(f))
+        rows = [r for r in csv.DictReader(f) if r.get("dy")]
     col = lambda k: np.array([float(r[k]) for r in rows])
     t, b, sent = col("capture_us") / 1e6, col("buttons").astype(int), np.c_[col("dx"), col("dy")]
+    total = np.r_[np.zeros((1, 2)), np.cumsum(sent, 0)]
     fire = (b & 3) == 3
     edge = np.r_[True, np.diff(t) > .1]
     sprays = []
@@ -195,17 +267,23 @@ def tracks_of(folder, need=1.0, least=3):
             sprays.append(np.array(keep))
     if len(sprays) < least:
         sys.exit("조준하고 %.1f초 넘게 쏜 연사가 %d번뿐입니다. %d번 이상(권장 5번) 필요합니다." % (need, len(sprays), least))
+    return [([os.path.join(folder, "images", rows[k]["filename"]) for k in s], t[s] - t[s[0]], total[s] - total[s[0]]) for s in sprays]
+
+
+def tracks_of(folder, need=1.0, least=3):
+    """Every aimed spray: (time, scene path in px, counts sent before each frame)"""
+    from multiprocessing import Pool
+    sprays = sprays_of(folder, need, least)
+    files = [s[0] for s in sprays]
     with Pool(min(5, len(sprays))) as pool:
-        files = [[os.path.join(folder, "images", r["filename"]) for r in (rows[k] for k in s)] for s in sprays]
         still = still_mask(pool.map(still_part, files, chunksize=1))
         found = pool.starmap(track, [(f, still) for f in files], chunksize=1)
     out = []
-    for n, (s, (pos, sure, fit)) in enumerate(zip(sprays, found), 1):
+    for n, ((_, x, sent), (pos, sure, fit)) in enumerate(zip(sprays, found), 1):
         good = (sure[1:] > 1).mean() > .8 and fit > .3
-        print("  %d번째 연사: %.1f초, 벽 자국 일치 %.2f, 끝에서 %+dpx%s" % (n, t[s[-1]] - t[s[0]], fit, pos[-1, 1], "" if good else "  (뺌: 제대로 재지 못함)"))
+        print("  %d번째 연사: %.1f초, 벽 자국 일치 %.2f, 끝에서 %+dpx%s" % (n, x[-1], fit, pos[-1, 1], "" if good else "  (뺌: 제대로 재지 못함)"))
         if good:
-            total = np.r_[np.zeros((1, 2)), np.cumsum(sent, 0)]             # sent before each frame
-            out.append((t[s] - t[s[0]], pos, total[s] - total[s[0]]))
+            out.append((x, pos, sent))
     if len(out) < least:
         sys.exit("제대로 잰 연사가 %d번보다 적습니다. 무늬가 있는 벽에 다시 쏴 주세요." % least)
     return out
@@ -300,7 +378,7 @@ def main():
     elif cmd == "list" and len(a) == 1:
         print("프로필 %s" % name)
         for g, v in d["guns"].items():
-            print("  %s %-12s %.1f초 동안 위로 %dpx (연사 %d번, 편차 %dpx)" % ("*" if g == d["active"] else " ", g, (len(v["up"]) - 1) * v["step_ms"] / 1000, v["up"][-1], v["sprays"], v["spread_px"]))
+            print("  %s %-12s %.1f초 동안 위로 %dpx (연사 %d번, 편차 %dpx), 조준점 %s" % ("*" if g == d["active"] else " ", g, (len(v["up"]) - 1) * v["step_ms"] / 1000, v["up"][-1], v["sprays"], v["spread_px"], where(v) if "sight_y" in v else "기본값"))
         print("  %s %-12s 반동을 내리지 않음" % (" " if d["active"] else "*", NONE))
         print("지금: %s" % (d["active"] or NONE))
     elif (cmd == "off" and len(a) == 1) or (cmd == "use" and a[1:] == [NONE]):
@@ -340,9 +418,13 @@ def main():
             sys.exit("연사마다 너무 달라 저장하지 않았습니다. 마우스를 움직이지 않고 다시 쏴 주세요.")
         d["guns"][a[1]] = {"step_ms": round(STEP * 1000), "sprays": len(m), "spread_px": round(spread),
                            "up": [round(float(x), 1) for x in up], "side": [round(float(x), 1) for x in side]}
+        put_sight(d["guns"][a[1]], sight_of([s[:2] for s in sprays_of(folder, 1.0, 3)]))
         d["active"] = a[1]
         save(path, d)
         print("%s 로 저장하고 골랐습니다." % a[1])
+    elif cmd == "sight" and len(a) > 2 and a[1] in d["guns"]:
+        put_sight(d["guns"][a[1]], sight_of([s[:2] for f in a[2:] for s in sprays_of(f, 1.0, 1)]))
+        save(path, d)
     elif cmd == "tune" and len(a) in (2, 3) and a[1] in d["guns"]:
         px = cfg.get("profiles", {}).get(name, {}).get("aim_px_per_count")
         runs = sorted(glob.glob(os.path.join(ROOT, "inference_pc/datasets/record", name, "*", "meta.csv")))

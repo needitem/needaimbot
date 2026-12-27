@@ -2,7 +2,7 @@
 # ── 실행 / 종료 ──────────────────────────────────────────────────
 #   실행        : ./needaimbot.sh            # 마지막에 쓴 프로필로 포그라운드 실행
 #   게임 지정   : ./needaimbot.sh apex       # 프로필 목록은 ./profile.sh
-#   화면        : 숫자 키로 총 바꾸기, l 로그 보기, q 끄기. 로그는 inference_pc/logs (최근 10개)
+#   화면        : 숫자 키로 총 바꾸기, a 조준, r 녹화 켜고 끄기, l 로그 보기, q 끄기. 로그는 inference_pc/logs (최근 10개)
 #   종료        : Ctrl-C                      # 클럭 자동 복원됨
 #   백그라운드  : nohup ./needaimbot.sh >/tmp/needaimbot.log 2>&1 &
 #                 종료 시  →  pkill -INT -f build/bin/Release/simple_inference
@@ -64,7 +64,7 @@ mkdir -p logs
 ls -1t logs/needaimbot_*.log 2>/dev/null | tail -n +10 | xargs -r -d '\n' rm -f --
 LOG="$PWD/logs/needaimbot_$(date +%Y%m%d_%H%M%S).log"
 PROFILE=$(python3 -c 'import json; print(json.load(open("build/bin/Release/simple_config.json")).get("active_profile") or "default")')
-./build/bin/Release/simple_inference "$@" > "$LOG" 2>&1 < /dev/null &
+./build/bin/Release/simple_inference --control "${LOG%.log}.control" "$@" > "$LOG" 2>&1 < /dev/null &
 INFER_PID=$!
 python3 -s -B -W ignore ../tools/panel.py "$INFER_PID" "$LOG" "$PROFILE" "$@"
 case $? in

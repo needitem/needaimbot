@@ -17,11 +17,13 @@ struct RuntimeOptions {
     bool collectCalib = false;
     int collectCalibCount = 500;
     bool collectAim = false;
+    static constexpr int kRecordMaxFrames = 900000;  // file names have six digits
     bool hasCollectAimDir = false;
     int collectAimMaxFrames = 2000;
     int collectAimIntervalMs = 200;
     bool noAim = false;      // --no-aim: ignore targets, only the gun recoil moves the mouse
     bool recordAim = false;  // --record-aim: every frame while aiming
+    std::filesystem::path controlFile;  // --control: see live_control.hpp
     std::filesystem::path configPath;
     std::filesystem::path debugDir;
     std::filesystem::path collectCalibDir;
@@ -39,6 +41,7 @@ inline void printUsage(const char* exeName) {
               << "  --measure-sens FILE  Record how far the view moves per mouse count (use tools/sens.py)\n"
               << "  --no-aim             Do not aim at anything; only the recoil of ./gun.sh is cancelled\n"
               << "  --record-aim         Save every frame while aiming, for training (about 1.5 GB per 20000, stops at 20 GB free)\n"
+              << "  --control FILE       Take aim and recording on/off from this file while running (used by the menu)\n"
               << "  --collect-aim [DIR] [MAX] [MS]\n"
               << "                       Collect frames + YOLO pseudo-labels ONLY while aiming\n"
               << "                       (low-prio Core 0 background thread; default: datasets/aim_frames, MAX=2000, MS=200)\n";
@@ -57,8 +60,14 @@ inline bool parseRuntimeOptions(int argc, char* argv[], RuntimeOptions& options)
             options.noAim = true;
         } else if (arg == "--record-aim") {
             options.collectAim = options.recordAim = true;
-            options.collectAimMaxFrames = 900000;  // file names have six digits
+            options.collectAimMaxFrames = RuntimeOptions::kRecordMaxFrames;
             options.collectAimIntervalMs = 0;
+        } else if (arg == "--control") {
+            if (i + 1 >= argc) {
+                std::cerr << "[Args] --control requires a file" << std::endl;
+                return false;
+            }
+            options.controlFile = argv[++i];
         } else if (arg == "--button-test") {
             options.buttonTest = true;
         } else if (arg == "--collect-calib") {

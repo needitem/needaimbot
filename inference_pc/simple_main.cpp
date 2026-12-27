@@ -36,6 +36,7 @@
 // #include "needaimbot/mouse/recoil_learner.hpp"
 #include "needaimbot/mouse/gun_recoil.hpp"  // measured per gun, replaces the learning
 #include "needaimbot/mouse/reticle_tracker.hpp"
+#include "needaimbot/app/live_control.hpp"
 // #include "needaimbot/mouse/recoil_store.hpp"  // recoil learning
 #include "needaimbot/mouse/sens_tracker.hpp"
 #include "needaimbot/app/engine_locator.hpp"
@@ -102,6 +103,7 @@ struct CallbackTicket {
     uint8_t bytesPerPixel = 4;
     uint8_t pixelFormat = UDP_PIXEL_FORMAT_BGRA;
     bool aimingAtSubmit = false;
+    bool followingAtSubmit = true;   // false: targets are ignored (--no-aim)
     uint8_t buttonMaskAtSubmit = 0;
     float pxPerCount = 1.0f;         // sensitivity this frame's move was computed with
     float measuredPxPerCount = 1.0f; // the same without SensTracker's factor
@@ -222,7 +224,7 @@ void inferenceCallback(const gpa::InferenceResult& result, void* userData) {
         f.aiming = ticket->aimingAtSubmit;
         f.firing = controller::maskShooting(ticket->buttonMaskAtSubmit);
         f.ads = controller::maskAds(ticket->buttonMaskAtSubmit);
-        f.hasTarget = result.hasTarget != 0;
+        f.hasTarget = ticket->followingAtSubmit && result.hasTarget != 0;
         f.pxPerCount = ticket->pxPerCount;
         gunMove = ctx->gun->step(f);
     }
@@ -359,9 +361,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // After the save above, so that it never reaches the file. No score is over 1.
     if (runtimeOptions.noAim) {
-        cfg.confThreshold = 2.0f;
         std::cout << "[Config] --no-aim: targets are ignored, only the gun recoil is cancelled" << std::endl;
     }
 
@@ -514,12 +514,13 @@ int main(int argc, char* argv[]) {
     // Optional aim-active frame collector (--collect-aim). Declared after
     // udpCapture so its destructor also stops before pinned buffers are freed.
     AimFrameCollector aimCollector;
-    if (runtimeOptions.collectAim) {
+    callbackCtx.aimCollector = &aimCollector;
+    auto startCollecting = [&](bool record, int maxFrames, int intervalMs) {
         std::filesystem::path collectDir;
         if (runtimeOptions.hasCollectAimDir) {
             collectDir = runtimeOptions.collectAimDir;
-        } else if (runtimeOptions.recordAim && repoRoot) {
-            // One new folder per run: frames of different runs must not be joined up.
+        } else if (record && repoRoot) {
+            // One new folder per recording: frames of different ones must not be joined up.
             char stamp[32] = "run";
             const std::time_t now = std::time(nullptr);
             std::tm local{};
@@ -532,13 +533,35 @@ int main(int argc, char* argv[]) {
             collectDir = configPath.parent_path() / "datasets" / "aim_frames";
         }
         collectDir = engine_locator::safeAbsolute(collectDir).lexically_normal();
-        if (aimCollector.start(collectDir, &udpCapture,
-                               inference.inputWidth(), inference.inputHeight(),
-                               runtimeOptions.collectAimMaxFrames,
-                               runtimeOptions.collectAimIntervalMs)) {
-            callbackCtx.aimCollector = &aimCollector;
-        }
+        aimCollector.start(collectDir, &udpCapture, inference.inputWidth(), inference.inputHeight(),
+                           maxFrames, intervalMs);
+    };
+    if (runtimeOptions.collectAim) {
+        startCollecting(runtimeOptions.recordAim, runtimeOptions.collectAimMaxFrames,
+                        runtimeOptions.collectAimIntervalMs);
     }
+
+    // Aim and recording can be switched from the menu while running.
+    LiveControl liveControl(runtimeOptions.controlFile);
+    std::atomic<bool> followTargets{!runtimeOptions.noAim};  // read by the submit path
+    std::string shownControl;
+    auto applyLiveControl = [&]() {
+        if (const auto want = liveControl.changed()) {
+            followTargets.store(want->aim, std::memory_order_relaxed);
+            if (want->record && !aimCollector.recording()) {
+                startCollecting(true, RuntimeOptions::kRecordMaxFrames, 0);
+            } else if (!want->record && aimCollector.recording()) {
+                aimCollector.stop();
+            }
+        }
+        // What is really on: recording may also have failed or stopped by itself.
+        const std::string now = std::string("aim:") + (followTargets.load(std::memory_order_relaxed) ? "on" : "off") +
+                                " record:" + (aimCollector.recording() ? "on" : "off");
+        if (now != shownControl) std::cout << "\n[Control] " << now << std::endl;
+        shownControl = now;
+    };
+    applyLiveControl();
+
     constexpr size_t kCallbackTicketCount = 4;
     std::array<CallbackTicket, kCallbackTicketCount> callbackTickets{};
     for (auto& ticket : callbackTickets) {
@@ -862,12 +885,13 @@ int main(int argc, char* argv[]) {
         gpa::AimConfig frameAimConfig = selectGpuAimConfig(frameButtonMask);
         const bool shooting = controller::maskShooting(frameButtonMask);
         if (reticleTracker) {
+            const auto gun = gunRecoil ? gunRecoil->current() : nullptr;
             const auto offset = reticleTracker->step(
                 static_cast<const uint8_t*>(pinnedRgbData), static_cast<int>(width), static_cast<int>(height),
                 bytesPerPixel,
                 acquiredCaptureUnixMicros != 0 ? static_cast<int64_t>(acquiredCaptureUnixMicros) : nowUnixMicros(),
                 aiming && shooting, controller::maskAds(frameButtonMask),
-                {cfg.shootOffsetX, cfg.shootOffsetY});
+                {cfg.shootOffsetX, cfg.shootOffsetY}, gun ? &gun->sight : nullptr);
             frameAimConfig.shoot_offset_x = offset.x;
             frameAimConfig.shoot_offset_y = offset.y;
         } else if (shooting) {
@@ -881,7 +905,9 @@ int main(int argc, char* argv[]) {
         // leave a move in the ring that the mouse never made. Decided once, here,
         // and echoed back in the result so the callback emits on exactly these
         // frames.
-        frameAimConfig.aim_output_enabled = aiming ? 1.0f : 0.0f;
+        // The same goes for targets that are to be ignored.
+        const bool following = followTargets.load(std::memory_order_relaxed);
+        frameAimConfig.aim_output_enabled = aiming && following ? 1.0f : 0.0f;
         const bool frameAds = controller::maskAds(frameButtonMask);
         const float measuredPxPerCount = cfg.pd.pxPerCount(frameAds);
         frameAimConfig.px_per_count = measuredPxPerCount * (sensTracker ? sensTracker->scale(frameAds) : 1.0f);
@@ -977,6 +1003,7 @@ int main(int argc, char* argv[]) {
         ticket->bytesPerPixel = bytesPerPixel;
         ticket->pixelFormat = pixelFormat;
         ticket->aimingAtSubmit = aiming;
+        ticket->followingAtSubmit = following;
         ticket->buttonMaskAtSubmit = frameButtonMask;
         ticket->pxPerCount = frameAimConfig.px_per_count;
         ticket->measuredPxPerCount = measuredPxPerCount;
@@ -1217,6 +1244,7 @@ int main(int argc, char* argv[]) {
         // lock for a mutually consistent snapshot).
         if (statsReporter.due(now)) {
             if (gunRecoil) gunRecoil->reloadIfChanged();  // the gun was switched
+            applyLiveControl();
             StatsWindow statsWindow;
             {
                 std::lock_guard<std::mutex> lock(submitMutex);

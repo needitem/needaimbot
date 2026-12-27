@@ -54,6 +54,7 @@ public:
                int maxFrames = 2000,
                int intervalMs = 200) {  // 0: every frame while aiming
         if (!udpCapture || maxFrames <= 0) return false;
+        stop();  // may be started again while running, each time with its own folder
         udpCapture_ = udpCapture;
         outputDir_ = outputDir;
         imagesDir_ = outputDir_ / "images";
@@ -74,6 +75,12 @@ public:
 
         // Resume numbering across play sessions so earlier captures are never overwritten.
         nextFileIndex_ = findNextIndex();
+        fresh_ = nextFileIndex_ == 1;
+        if (diskNearlyFull()) {
+            std::cerr << "[AimCollect] Less than 20 GB of disk left, not recording" << std::endl;
+            removeIfUnused();
+            return false;
+        }
 
         const auto metaPath = outputDir_ / "meta.csv";
         const bool writeHeader = !std::filesystem::exists(metaPath);
@@ -86,22 +93,18 @@ public:
             metaFile_.flush();
         }
 
-        if (diskNearlyFull()) {
-            std::cerr << "[AimCollect] Less than 20 GB of disk left, not recording" << std::endl;
-            return false;
-        }
+        hasWork_ = false;
         savedCount_.store(0, std::memory_order_relaxed);
         lastCaptureNs_.store(0, std::memory_order_relaxed);
         slotBusy_.store(false, std::memory_order_relaxed);
         stopRequested_.store(false, std::memory_order_relaxed);
         enabled_.store(true, std::memory_order_release);
 
-        worker_ = std::thread([this]() { workerLoop(); });
-
         std::cout << "[AimCollect] ON -> " << outputDir_.string()
                   << " (max " << maxFrames_ << " frames/session, every "
                   << (intervalNs_ / 1000000LL) << "ms while aiming, next #"
                   << nextFileIndex_ << ", Core 0 low-prio)" << std::endl;
+        worker_ = std::thread([this]() { workerLoop(); });
         return true;
     }
 
@@ -117,7 +120,7 @@ public:
                     const gpa::InferenceResult& result,
                     uint64_t captureUs = 0, uint8_t buttons = 0,
                     int movedX = 0, int movedY = 0) {
-        if (!enabled_.load(std::memory_order_relaxed)) return false;
+        if (!enabled_.load(std::memory_order_acquire)) return false;
         if (bufferIndex < 0 || !pinnedData || width == 0 || height == 0) return false;
         if (bytesPerPixel != 3 && bytesPerPixel != 4) return false;
         if (savedCount_.load(std::memory_order_relaxed) >= maxFrames_.load(std::memory_order_relaxed)) return false;
@@ -151,6 +154,11 @@ public:
 
         {
             std::lock_guard<std::mutex> lock(cvMutex_);
+            // stop() got in between: the worker may be gone, so keep the buffer.
+            if (stopRequested_.load(std::memory_order_relaxed)) {
+                slotBusy_.store(false, std::memory_order_release);
+                return false;
+            }
             hasWork_ = true;
         }
         cv_.notify_one();
@@ -175,6 +183,12 @@ public:
         }
         std::cout << "[AimCollect] Saved " << savedCount_.load(std::memory_order_relaxed)
                   << " aim-active frames to " << outputDir_.string() << std::endl;
+        if (savedCount_.load(std::memory_order_relaxed) == 0) removeIfUnused();
+    }
+
+    // False after the disk ran full, too.
+    bool recording() const {
+        return enabled_.load(std::memory_order_relaxed) && maxFrames_.load(std::memory_order_relaxed) > 0;
     }
 
     int savedCount() const { return savedCount_.load(std::memory_order_relaxed); }
@@ -197,6 +211,17 @@ private:
         std::error_code ec;
         const auto space = std::filesystem::space(outputDir_, ec);
         return !ec && space.available < 20ULL * 1000 * 1000 * 1000;
+    }
+
+    // Nothing was saved: do not leave a folder that looks like a recording.
+    // remove() refuses folders that are not empty.
+    void removeIfUnused() const {
+        std::error_code ec;
+        if (!fresh_ || !std::filesystem::is_empty(imagesDir_, ec) || ec) return;
+        std::filesystem::remove(imagesDir_, ec);
+        std::filesystem::remove(labelsDir_, ec);
+        std::filesystem::remove(outputDir_ / "meta.csv", ec);
+        std::filesystem::remove(outputDir_, ec);
     }
 
     int findNextIndex() const {
@@ -391,6 +416,7 @@ private:
     std::atomic<int> maxFrames_{2000};
     int64_t intervalNs_ = 200000000LL;
     int nextFileIndex_ = 1;
+    bool fresh_ = false;  // the folder had no frames when it was opened
 
     std::atomic<bool> enabled_{false};
     std::atomic<bool> slotBusy_{false};

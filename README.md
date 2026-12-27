@@ -150,7 +150,7 @@ cargo build --release
 
 새 총 재기:
 
-1. `./gun.sh off`를 하고 `./needaimbot.sh 게임이름 --no-aim --record-aim`으로 켭니다. `--no-aim`은 조준을 끄고 켭니다.
+1. `./gun.sh off`를 하고 `./needaimbot.sh 게임이름 --no-aim --record-aim`으로 켭니다. `--no-aim`은 조준을 끄고 켭니다. 이미 켜져 있으면 실행 화면에서 `0`(총 없음), `a`(조준), `r`(녹화) 키로 바꿔도 됩니다.
 2. 사람이 없는 벽을 조준하고, **마우스를 움직이지 않고** 탄창 끝까지 5번 쏩니다. 매번 조준을 풀고 2초 쉽니다.
 3. 프로그램을 끄고 `./gun.sh measure "총 이름"`을 실행합니다.
 4. `./needaimbot.sh 게임이름 --no-aim --record-aim`으로 켜서 똑같이 쏴 봅니다. 화면이 조금 뜨거나 내려가면 `./gun.sh tune "총 이름"`으로 맞춥니다.

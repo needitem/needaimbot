@@ -11,6 +11,9 @@
 // the sight, about half of them. Until something is learned, and for sights that
 // cannot be found (iron sights, hip fire), the configured offset is used.
 //
+// A gun with a measured SightPath starts from that instead, and nothing is learned:
+// guns differ by 30 px, and what one taught would be wrong for the next.
+//
 // Right after the aim button goes down the gun is still coming up and the sight is
 // not in place yet: following it, or the learned shift, would only pull the screen
 // off the target. So nothing is searched, learned or shifted for the first
@@ -25,6 +28,20 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <vector>
+
+// Where the sight of a known gun sits after the trigger is pulled, measured from a
+// recording (./gun.sh). Each value is the middle of one step; the last one stays.
+struct SightPath {
+    float stepS = 0.05f;
+    std::vector<float> x, y;
+    bool empty() const { return y.empty(); }
+    float at(const std::vector<float>& v, float t) const {
+        const float p = std::clamp(t / stepS - 0.5f, 0.0f, static_cast<float>(v.size() - 1));
+        const size_t i = std::min(static_cast<size_t>(p), v.size() - 2);
+        return v[i] + (p - i) * (v[i + 1] - v[i]);
+    }
+};
 
 class ReticleTracker {
 public:
@@ -38,7 +55,9 @@ public:
     // `rgb`: packed frame, 3 (RGB) or 4 (BGRA) bytes per pixel. `fallback`: configured offset.
     // `sighted`: the button that raises the gun to the eye is down.
     Offset step(const uint8_t* rgb, int width, int height, int bytesPerPixel,
-                int64_t captureUs, bool firing, bool sighted, Offset fallback) {
+                int64_t captureUs, bool firing, bool sighted, Offset fallback,
+                const SightPath* gun = nullptr) {
+        if (!sighted || (gun && gun->empty())) gun = nullptr;
         const bool raised = sightRaised(captureUs, sighted);
         if (!firing) { firing_ = false; return {}; }
         // A long gap means frames were not submitted: treat it as a new spray.
@@ -61,7 +80,7 @@ public:
         if (last_.kind == Kind::Ring) lastRingUs_ = captureUs;
         else if (last_.kind == Kind::Dot && ringLately) last_ = {};
         if (last_.kind != Kind::None) dotLately_ = last_.kind == Kind::Dot;
-        const Offset base = learnedAt(t, fallback);
+        const Offset base = gun ? Offset{gun->at(gun->x, t), gun->at(gun->y, t)} : learnedAt(t, fallback);
         bool used = false;
         if (last_.kind != Kind::None) {
             const float ex = last_.x - base.x, ey = last_.y - base.y;
@@ -79,7 +98,7 @@ public:
                 const float a = 1.0f - std::exp(-dt / kLiveTau);
                 live_.x += a * (ex - live_.x);
                 live_.y += a * (ey - live_.y);
-                learn(t, fallback);
+                if (!gun) learn(t, fallback);
             }
         }
         if (!used) {
@@ -89,7 +108,8 @@ public:
         }
         count(last_.kind);
         // The controller sees a change of the offset as target motion: no jumps.
-        const Offset want = clampOffset({base.x + live_.x, base.y + live_.y});
+        const Offset sum{base.x + live_.x, base.y + live_.y};
+        const Offset want = gun ? sum : clampOffset(sum);
         const float most = kMaxSpeed * dt;
         out_.x += std::clamp(want.x - out_.x, -most, most);
         out_.y += std::clamp(want.y - out_.y, -most, most);
