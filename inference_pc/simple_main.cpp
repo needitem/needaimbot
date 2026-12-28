@@ -908,6 +908,7 @@ int main(int argc, char* argv[]) {
         // The same goes for targets that are to be ignored.
         const bool following = followTargets.load(std::memory_order_relaxed);
         frameAimConfig.aim_output_enabled = aiming && following ? 1.0f : 0.0f;
+        frameAimConfig.start_confidence = cfg.confStartThreshold;
         const bool frameAds = controller::maskAds(frameButtonMask);
         const float measuredPxPerCount = cfg.pd.pxPerCount(frameAds);
         frameAimConfig.px_per_count = measuredPxPerCount * (sensTracker ? sensTracker->scale(frameAds) : 1.0f);

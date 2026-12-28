@@ -72,6 +72,7 @@ struct Config {
 
     // Detection
     float confThreshold = 0.35f;
+    float confStartThreshold = 0.0f;  // score a new target needs (0 = same as confThreshold)
     int headClassId = 1;      // Head class for headshot priority
 
     // Class filtering (max 32 classes)
@@ -185,6 +186,8 @@ struct Config {
             if (j.contains("udp_port")) udpPort = j["udp_port"];
 
             if (j.contains("conf_threshold")) confThreshold = j["conf_threshold"];
+            if (j.contains("conf_start_threshold"))
+                confStartThreshold = std::clamp(j["conf_start_threshold"].get<float>(), 0.0f, 1.0f);
             if (j.contains("head_class_id")) headClassId = j["head_class_id"];
 
             if (j.contains("head_aim_point")) headAimPoint = j["head_aim_point"];
@@ -333,6 +336,7 @@ struct Config {
 
             section("DETECTION");
             j["conf_threshold"] = confThreshold;
+            j["conf_start_threshold"] = confStartThreshold;
             j["head_class_id"] = headClassId;
             {
                 nlohmann::json allowedList = nlohmann::json::array();
@@ -421,7 +425,9 @@ struct Config {
         std::cout << "[Config] Engine: " << enginePath << std::endl;
         std::cout << "[Config] Makcu: " << makcuPort << std::endl;
         std::cout << "[Config] UDP port: " << udpPort << std::endl;
-        std::cout << "[Config] Confidence: " << confThreshold << std::endl;
+        std::cout << "[Config] Confidence: " << confThreshold;
+        if (confStartThreshold > confThreshold) std::cout << ", new targets need " << confStartThreshold;
+        std::cout << std::endl;
         pd.print();
         std::cout << "[Config] Shoot offset: (" << shootOffsetX << ", " << shootOffsetY << ")"
                   << ((shootOffsetX != 0.0f || shootOffsetY != 0.0f) ? "" : " (off)")

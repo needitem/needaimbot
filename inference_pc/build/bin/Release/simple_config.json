@@ -43,7 +43,7 @@
     "perf_log_truncate_on_start": false,
     "stage_timing_enabled": false,
     "force_aim_on": false,
-    "active_profile": "deltaforce",
+    "active_profile": "pubg",
     "profiles": {
         "apex": {
             "engine_path": "engines/sunxds_0.8.3_apex_ft_v1_claude_320_fp16in_opt5.engine",
@@ -57,7 +57,7 @@
             "aim_px_per_count": 0.5893
         },
         "deltaforce": {
-            "engine_path": "engines/sunxds_0.8.3_deltaforce_ft_v5_claude_320_fp16in_opt5.engine",
+            "engine_path": "engines/sunxds_0.8.3_deltaforce_ft_v7_claude_320_fp16in_opt5.engine",
             "conf_threshold": 0.25,
             "head_aim_point": 0.601,
             "body_aim_point": 0.15,
@@ -69,6 +69,22 @@
             "aim_sens_adapt": true,
             "shoot_offset_auto": true,
             "aim_fast_predict": true
+        },
+        "pubg": {
+            "engine_path": "engines/sunxds_0.8.3_pubg_ft_v2_claude_320_fp16in_opt5.engine",
+            "conf_threshold": 0.25,
+            "head_aim_point": 0.601,
+            "body_aim_point": 0.15,
+            "aim_y_scale": 1.0,
+            "shoot_offset_x": 0.0,
+            "shoot_offset_y": 0,
+            "aim_sens_adapt": true,
+            "aim_fast_predict": true,
+            "aim_hip_px_per_count": 0.6333,
+            "aim_px_per_count": 0.7611,
+            "shoot_offset_auto": true,
+            "shoot_offset_auto_delay_ms": 100,
+            "conf_start_threshold": 0.4
         }
     }
 }

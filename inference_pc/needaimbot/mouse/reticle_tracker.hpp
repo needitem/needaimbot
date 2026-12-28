@@ -35,6 +35,7 @@
 struct SightPath {
     float stepS = 0.05f;
     std::vector<float> x, y;
+    bool cyan = false;     // the sight is a cyan dot, not a red one
     bool empty() const { return y.empty(); }
     float at(const std::vector<float>& v, float t) const {
         const float p = std::clamp(t / stepS - 0.5f, 0.0f, static_cast<float>(v.size() - 1));
@@ -74,13 +75,15 @@ public:
 
         if (!raised) { last_ = {}; return out_; }
 
+        const Offset base = gun ? Offset{gun->at(gun->x, t), gun->at(gun->y, t)} : learnedAt(t, fallback);
         // Muzzle sparks look like dots, so dots do not count on a sight with a ring.
-        const bool ringLately = captureUs - lastRingUs_ < kRingMemoryUs;
-        last_ = find(rgb, width, height, bytesPerPixel, dotLately_);
+        const bool cyan = gun && gun->cyan;
+        const bool ringLately = !cyan && captureUs - lastRingUs_ < kRingMemoryUs;
+        last_ = cyan ? findCyanDot(rgb, width, height, bytesPerPixel, static_cast<int>(std::lround(base.y)))
+                     : find(rgb, width, height, bytesPerPixel, dotLately_);
         if (last_.kind == Kind::Ring) lastRingUs_ = captureUs;
         else if (last_.kind == Kind::Dot && ringLately) last_ = {};
         if (last_.kind != Kind::None) dotLately_ = last_.kind == Kind::Dot;
-        const Offset base = gun ? Offset{gun->at(gun->x, t), gun->at(gun->y, t)} : learnedAt(t, fallback);
         bool used = false;
         if (last_.kind != Kind::None) {
             const float ex = last_.x - base.x, ey = last_.y - base.y;
@@ -152,6 +155,28 @@ public:
         }
         const Sight ring = findRing();
         return ring.kind != Kind::None ? ring : findDot();
+    }
+
+    // Such dots sit up to 40 px above the middle, so the window moves with the measured height.
+    Sight findCyanDot(const uint8_t* rgb, int width, int height, int bpp, int aroundY) {
+        const int cx = width / 2, cy = height / 2;
+        if (!rgb || (bpp != 3 && bpp != 4) || cx < kHalfW || cy < kUp || height - cy < kDown || width - cx < kHalfW) return {};
+        const int shift = std::clamp(aroundY, kUp - cy, height - cy - kDown);
+        const int ri = bpp == 4 ? 2 : 0, bi = 2 - ri;
+        for (int y = 0; y < kH; ++y) {
+            std::memcpy(row_.data(), rgb + (static_cast<size_t>(cy + shift - kUp + y) * width + (cx - kHalfW)) * bpp, kW * bpp);
+            const uint8_t* p = row_.data();
+            uint8_t* s = &red_[y * kW];
+            uint8_t* n = &green_[y * kW];
+            for (int x = 0; x < kW; ++x, p += bpp) {
+                const int r = p[ri], g = p[1], b = p[bi];
+                s[x] = static_cast<uint8_t>(std::max(0, std::min(g, b) - r));
+                n[x] = static_cast<uint8_t>(r);          // what a pale middle adds to cyan
+            }
+        }
+        Sight dot = findDot();
+        dot.y += dot.kind != Kind::None ? shift : 0;
+        return dot;
     }
 
 private:

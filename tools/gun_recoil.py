@@ -97,6 +97,25 @@ def prep(path, still):
     return (f(1.2) - f(9)) * m, m
 
 
+GLASS = (.16, .125, .74, .875)       # y0, x0, y1, x1: inside the frame of a red dot sight
+
+
+def prep_glass(path):
+    """For sights whose thick frame fills the edges of the picture: only the wall seen through the glass."""
+    import cv2, numpy as np
+    im = cv2.imread(path)
+    if im is None:
+        sys.exit("그림을 읽을 수 없습니다: %s" % path)
+    g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    b, r = im[..., 0].astype(int), im[..., 2].astype(int)
+    bad = (im.max(2) > 125) | (b - r > 25) | (r - b > 45) | (g < 14)      # sparks, sky, the dot, the frame
+    m = (cv2.dilate(bad.astype(np.uint8), np.ones((5, 5), np.uint8)) == 0).astype(np.float32)
+    f = lambda s: cv2.GaussianBlur(g * m, (0, 0), s) / np.maximum(cv2.GaussianBlur(m, (0, 0), s), 1e-3)
+    h, w = g.shape
+    s = np.s_[int(GLASS[0] * h):int(GLASS[2] * h), int(GLASS[1] * w):int(GLASS[3] * w)]
+    return ((f(1.2) - f(9)) * m)[s], m[s]
+
+
 def match(a, wa, b, wb, near, reach):
     """Shift of b against a: masked correlation over all shifts. (dx, dy, score, lead over the next peak)"""
     import numpy as np
@@ -128,7 +147,7 @@ def follow(paths, still):
     """Path of the scene over one spray. Each frame is matched to several earlier ones, so errors do not add up."""
     import cv2, numpy as np
     cv2.setNumThreads(1)
-    p = [prep(x, still) for x in paths]
+    p = [prep_glass(x) if still is None else prep(x, still) for x in paths]
     pos, sure = np.zeros((len(p), 2)), np.zeros(len(p))
     for k in range(1, len(p)):
         e = []
@@ -152,10 +171,13 @@ def overlap(paths, pos, still):
     import cv2, numpy as np
     g = [cv2.cvtColor(cv2.imread(x), cv2.COLOR_BGR2GRAY).astype(np.float32) for x in paths]
     g = [x - cv2.GaussianBlur(x, (0, 0), 8) for x in g]
-    for x in g:
-        x[still] = np.nan
     h, w = g[0].shape
     corners = [(.05, .05, .39, .39), (.05, .6, .39, .94), (.57, .05, .94, .34)]      # clear of the cross hairs and the gun
+    if still is None:
+        corners = [(.18, .16, .46, .42), (.18, .58, .46, .84), (.46, .16, .72, .42)]
+    else:
+        for x in g:
+            x[still] = np.nan
     out = []
     for k in range(8, len(g), 3):
         d = pos[k] - pos[k - 8]
@@ -170,15 +192,21 @@ def overlap(paths, pos, still):
 
 
 def track(paths, still):
+    import numpy as np
     pos, sure = follow(paths, still)
+    if still is None and (sure > 1).any():                          # past the top of the wall there is only sky
+        n = np.where(sure > 1)[0][-1] + 1
+        while n > 40 and (sure[n - 20:n] > 1).mean() < .7:
+            n -= 1
+        paths, pos, sure = paths[:n], pos[:n], sure[:n]
     return pos, sure, overlap(paths, pos, still)
 
 
 SIGHT_STEP, SIGHT_BINS = 0.05, 12     # then one value for the rest of the spray
 
 
-def red_spots(paths, t):
-    """Small red spots near the middle, as (time, x, y) from the middle: the sight, and some sparks."""
+def spots(paths, t, cyan=False):
+    """Small red (or cyan) spots near the middle, as (time, x, y) from the middle: the sight, and some sparks."""
     import cv2, numpy as np
     cv2.setNumThreads(1)
     out = []
@@ -186,7 +214,8 @@ def red_spots(paths, t):
         im = cv2.imread(p).astype(int)
         h, w = im.shape[:2]
         b, g, r = (im[..., i] for i in range(3))
-        red = ((r - g > 60) & (r - b > 50) & (r > 140)).astype(np.uint8)
+        red = ((g - r > 40) & (b - r > 40) & (g > 150)) if cyan else ((r - g > 60) & (r - b > 50) & (r > 140))
+        red = red.astype(np.uint8)
         n, _, s, c = cv2.connectedComponentsWithStats(cv2.dilate(red, np.ones((2, 2), np.uint8)), connectivity=8)
         for i in range(1, n):
             cx, cy = c[i][0] - w / 2, c[i][1] - h / 2
@@ -196,11 +225,18 @@ def red_spots(paths, t):
 
 
 def sight_of(sprays):
-    """Path of the sight while firing, from [(files, times)]: (x, y), or None if it cannot be told."""
+    """The sight while firing, from [(files, times)]: ((x, y) path, colour), or None if it cannot be told."""
+    path, color = sight_path(sprays, False), "red"
+    if path is None:
+        path, color = sight_path(sprays, True), "cyan"
+    return None if path is None else (path, color)
+
+
+def sight_path(sprays, cyan):
     import cv2, numpy as np
     from multiprocessing import Pool
     with Pool(min(5, len(sprays))) as pool:
-        found = pool.starmap(red_spots, sprays, chunksize=1)
+        found = pool.starmap(spots, [(f, t, cyan) for f, t in sprays], chunksize=1)
     rest = []
     for (_, t), A in zip(sprays, found):
         # The sight keeps to one place, sparks and blood do not
@@ -214,7 +250,7 @@ def sight_of(sprays):
     if len(rest) < max(2, .6 * len(sprays)):
         return None
     mid = np.median(rest, 0)
-    if (abs(np.array(rest) - mid).max(1) < 6).sum() < max(2, .6 * len(sprays)):
+    if (abs(np.array(rest) - mid).max(1) < (10 if cyan else 6)).sum() < max(2, .6 * len(sprays)):
         return None
     A = np.vstack(found)
     A = A[(abs(A[:, 1] - mid[0]) < 14) & (abs(A[:, 2] - mid[1]) < 20)]
@@ -228,13 +264,16 @@ def sight_of(sprays):
 
 
 def put_sight(gun, sight):
-    for k in ("sight_ms", "sight_x", "sight_y"):
+    for k in ("sight_ms", "sight_x", "sight_y", "sight_color"):
         gun.pop(k, None)
     if sight is None:
         print("조준점 위치는 재지 못했습니다. 조준 높이는 기본값(shoot_offset)을 씁니다.")
         return
     gun["sight_ms"] = round(SIGHT_STEP * 1000)
-    gun["sight_x"], gun["sight_y"] = ([round(float(v), 1) for v in p] for p in sight)
+    path, color = sight
+    gun["sight_x"], gun["sight_y"] = ([round(float(v), 1) for v in p] for p in path)
+    if color != "red":
+        gun["sight_color"] = color              # the program looks for red unless told otherwise
     print("조준점: 쏘는 동안 화면 중심에서 %s" % where(gun))
 
 
@@ -275,12 +314,17 @@ def tracks_of(folder, need=1.0, least=3):
     from multiprocessing import Pool
     sprays = sprays_of(folder, need, least)
     files = [s[0] for s in sprays]
+    fine = lambda sure, fit: (sure[1:] > 1).mean() > .8 and fit > .3
     with Pool(min(5, len(sprays))) as pool:
         still = still_mask(pool.map(still_part, files, chunksize=1))
         found = pool.starmap(track, [(f, still) for f in files], chunksize=1)
+        if sum(fine(*f[1:]) for f in found) < least:
+            print("  조준경 유리 안쪽만 보고 다시 잽니다.")
+            found = pool.starmap(track, [(f, None) for f in files], chunksize=1)
     out = []
     for n, ((_, x, sent), (pos, sure, fit)) in enumerate(zip(sprays, found), 1):
-        good = (sure[1:] > 1).mean() > .8 and fit > .3
+        good = fine(sure, fit)
+        x, sent = x[:len(pos)], sent[:len(pos)]
         print("  %d번째 연사: %.1f초, 벽 자국 일치 %.2f, 끝에서 %+dpx%s" % (n, x[-1], fit, pos[-1, 1], "" if good else "  (뺌: 제대로 재지 못함)"))
         if good:
             out.append((x, pos, sent))

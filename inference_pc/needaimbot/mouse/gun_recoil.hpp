@@ -151,6 +151,7 @@ private:
                     error = "sight values of \"" + name + "\" are out of range";
                     return nullptr;
                 }
+                s.cyan = g.value("sight_color", std::string()) == "cyan";
                 c->sight = std::move(s);
             }
             return c;

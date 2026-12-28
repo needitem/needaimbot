@@ -309,6 +309,7 @@ fusedPostprocessKernel(
 {
     const float distance_stickiness_factor =
         d_aim_config ? d_aim_config->distance_stickiness_factor : 0.0f;
+    const float start_confidence = d_aim_config ? d_aim_config->start_confidence : 0.0f;
     const int head_deprioritized = (gpa::kHeadDeprioritized != 0.0f) ? 1 : 0;
     // s_prevTarget is the tracked target as stored (classId -1 if none); the
     // persistence logic keys on that. s_prevScorable is the stricter "has a
@@ -374,6 +375,12 @@ fusedPostprocessKernel(
             return;
         }
 
+        const float stickyScore = prevScorable
+            ? computeStickinessScore(det, prevTarget, distance_stickiness_factor)
+            : 0.0f;
+        // A weak detection may continue the tracked target but not start a new one.
+        if (score < start_confidence && !(stickyScore > iou_stickiness_threshold)) return;
+
         const float w = det.x2 - det.x1;
         const float h = det.y2 - det.y1;
         const float centerX = det.x1 + w * 0.5f;
@@ -397,8 +404,6 @@ fusedPostprocessKernel(
         }
 
         if (prevScorable) {
-            const float stickyScore = computeStickinessScore(
-                det, prevTarget, distance_stickiness_factor);
             if (stickyScore > bestIou) {
                 bestIou = stickyScore;
                 bestByIou = det;
