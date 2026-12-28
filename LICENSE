@@ -1,6 +1,7 @@
 Educational Use License
 
-Copyright (c) 2024 Needitem
+Copyright (c) Needitem
+https://github.com/needitem/needaimbot
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to use,
@@ -21,8 +22,22 @@ purposes only, subject to the following conditions:
 4. Derivative works must also be distributed under the same Educational Use
    License terms.
 
-5. Proper attribution to the original author must be maintained in all copies
-   or substantial portions of the Software.
+5. ATTRIBUTION REQUIRED: Anyone who uses, copies, modifies, or distributes the
+   Software, in whole or in substantial part, in source or binary form, must
+   clearly credit the original author. Specifically:
+   a. Keep all existing copyright notices in the source files and in this
+      license. They must not be removed, hidden, or altered.
+   b. Show the following notice where users can easily see it, such as in the
+      README, the documentation, or an "About" or credits screen:
+
+         Based on NeedAimBot, Copyright (c) Needitem
+         https://github.com/needitem/needaimbot
+
+   c. If the Software was modified, state that it was changed. Do not suggest
+      that the original author made or endorses the modified version.
+   d. Papers, posts, videos, and presentations that use the Software or its
+      results must include the same credit.
+   Permission under this license ends if this attribution is not given.
 
 6. PROHIBITED USES: The Software shall NOT be used for:
    - Cheating in online games or violating game terms of service

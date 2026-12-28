@@ -86,18 +86,61 @@ If your game is not listed, copy an existing profile, for example `./profile.sh 
 | Hold right button | Aim assist (uses the aiming sensitivity) |
 | Hold thumb button (side button 2) | Aim assist (uses the normal sensitivity) |
 
-A menu appears while the program runs. Keys take effect immediately.
+### The menu
+
+When the program starts, this menu appears in the terminal. Keys take effect immediately, even during a game. You do not need to press Enter.
+
+```
+apex   0:12:34
+240 fps   조준 버튼 ON    발사 off
+
+  a  조준 켜짐
+  r  녹화 꺼짐
+
+총
+> 1  R-301
+  2  플랫라인
+  0  없음 (반동을 내리지 않음)
+
+숫자: 총 바꾸기   a: 조준   r: 녹화   l: 로그 보기   q: 끄기
+```
+
+| On screen | Meaning |
+|---|---|
+| `apex   0:12:34` | Current game profile, and time since the program started |
+| `240 fps` | Frames processed per second. Should be close to what the Game PC sends |
+| `조준 버튼` / `발사` | Aim button (right or thumb) / fire button (left) is held: `ON` or `off` |
+| `놓친 화면` | Missed frames. Shown only when there are some. If it keeps growing, check the network |
+| `조준 켜짐` / `녹화 꺼짐` | Aiming is on / recording is off (`켜짐` = on, `꺼짐` = off) |
+| `총` | List of guns. `>` marks the current one |
+| `없음 (반동을 내리지 않음)` | No gun: recoil is not pulled down |
+| Yellow lines starting with `!` | Problems that need attention |
 
 | Key | Action |
 |---|---|
-| `1`, `2`, … | Choose a gun ([Per-gun recoil](#per-gun-recoil)) |
-| `0` | No gun (`없음`). Recoil is not pulled down |
-| `a` | Aiming (`조준`) on / off. When off, it does not follow targets and only pulls down recoil |
-| `r` | Recording (`녹화`) on / off. Each time you turn it on, a new recording starts |
+| `1`, `2`, … | Choose a gun. From the 10th gun on, use the letter shown on screen ([Per-gun recoil](#per-gun-recoil)) |
+| `0` | No gun. Recoil is not pulled down |
+| `a` | Aiming on / off. When off, it does not follow targets and only pulls down recoil |
+| `r` | Recording on / off. Each time you turn it on, a new recording starts |
 | `l` | Show / hide the log |
 | `q` | Quit |
 
-In the menu, `켜짐` means on and `꺼짐` means off. The fps at the top is the number of frames processed per second. It should be close to what the Game PC sends. If `놓친 화면` (missed frames) keeps growing, check the network. The last 10 logs are kept in `inference_pc/logs/`.
+The last 10 logs are kept in `inference_pc/logs/`.
+
+### Command summary
+
+Run these on the Inference PC, in the repository folder. Replace `apex` with your game profile's name.
+
+| Command | What it does |
+|---|---|
+| `./needaimbot.sh apex` | Start the program and open the menu |
+| `./needaimbot.sh apex --no-aim --record-aim` | Start with aiming off and recording on. Handy for measuring recoil |
+| `./profile.sh` | List the game profiles ([Per-game settings](#per-game-settings)) |
+| `./profile.sh set NAME VALUE apex` | Change a setting |
+| `./measure_sens.sh apex` | Measure sensitivity ([Measuring sensitivity](#measuring-sensitivity)) |
+| `./gun.sh measure "GUN NAME"` | Save a new gun from the last recording ([Adding a new gun](#adding-a-new-gun)) |
+| `./gun.sh tune "GUN NAME"` | Correct a gun by the recoil that was left |
+| `./gun.sh remove "GUN NAME"` | Delete a gun |
 
 ## Per-game settings
 
@@ -154,16 +197,7 @@ You measure each gun's recoil once and save it as a profile. When you fire, the 
 
 ### Choosing a gun
 
-Press the number shown next to the gun in the menu. You can also use these commands, which take effect immediately even while the program is running.
-
-```bash
-./gun.sh                   # Choose by number
-./gun.sh list              # Saved guns and the current one
-./gun.sh use "M4"          # Choose by name
-./gun.sh off               # Stop pulling down recoil
-```
-
-`gun.sh` applies to the last game profile you used. For another game, put the profile first: `./gun.sh --profile apex list`.
+Press the number next to the gun in [the menu](#the-menu). It changes immediately, even during a game, and stays selected the next time you start. Press `0` for a gun you have not measured. Newly measured guns are added to the menu automatically.
 
 ### Adding a new gun
 
@@ -216,4 +250,11 @@ To delete a gun, run `./gun.sh remove "GUN NAME"`.
 
 ## License
 
-See [LICENSE](LICENSE).
+For educational, non-commercial use only. If you use, modify or distribute this software, you **must show the copyright notice**:
+
+```
+Based on NeedAimBot, Copyright (c) Needitem
+https://github.com/needitem/needaimbot
+```
+
+See [LICENSE](LICENSE) for the full terms, including prohibited uses.
