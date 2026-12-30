@@ -60,7 +60,13 @@ public:
                 const SightPath* gun = nullptr) {
         if (!sighted || (gun && gun->empty())) gun = nullptr;
         const bool raised = sightRaised(captureUs, sighted);
-        if (!firing) { firing_ = false; return {}; }
+        const bool cyanGun = gun && gun->cyan;
+        if (!firing) {
+            firing_ = false;
+            // Still aiming: is this the red dot the gun was measured with, or another sight?
+            if (cyanGun && raised) believe(findCyanDot(rgb, width, height, bytesPerPixel, 0), captureUs);
+            return {};
+        }
         // A long gap means frames were not submitted: treat it as a new spray.
         if (!firing_ || captureUs < lastUs_ || captureUs - lastUs_ > kMaxGapUs) {
             startUs_ = captureUs;
@@ -75,12 +81,16 @@ public:
 
         if (!raised) { last_ = {}; return out_; }
 
+        if (cyanGun) {
+            last_ = findCyanDot(rgb, width, height, bytesPerPixel, static_cast<int>(std::lround(gun->at(gun->y, t))));
+            believe(last_, captureUs);
+            if (trust_ < kTrustLeast) { live_ = {}; count(Kind::None); return out_ = {}; }
+        }
         const Offset base = gun ? Offset{gun->at(gun->x, t), gun->at(gun->y, t)} : learnedAt(t, fallback);
         // Muzzle sparks look like dots, so dots do not count on a sight with a ring.
         const bool cyan = gun && gun->cyan;
         const bool ringLately = !cyan && captureUs - lastRingUs_ < kRingMemoryUs;
-        last_ = cyan ? findCyanDot(rgb, width, height, bytesPerPixel, static_cast<int>(std::lround(base.y)))
-                     : find(rgb, width, height, bytesPerPixel, dotLately_);
+        if (!cyan) last_ = find(rgb, width, height, bytesPerPixel, dotLately_);
         if (last_.kind == Kind::Ring) lastRingUs_ = captureUs;
         else if (last_.kind == Kind::Dot && ringLately) last_ = {};
         if (last_.kind != Kind::None) dotLately_ = last_.kind == Kind::Dot;
@@ -113,7 +123,7 @@ public:
         // The controller sees a change of the offset as target motion: no jumps.
         const Offset sum{base.x + live_.x, base.y + live_.y};
         const Offset want = gun ? sum : clampOffset(sum);
-        const float most = kMaxSpeed * dt;
+        const float most = (gun ? kGunSpeed : kMaxSpeed) * dt;
         out_.x += std::clamp(want.x - out_.x, -most, most);
         out_.y += std::clamp(want.y - out_.y, -most, most);
         return out_;
@@ -167,16 +177,35 @@ public:
             std::memcpy(row_.data(), rgb + (static_cast<size_t>(cy + shift - kUp + y) * width + (cx - kHalfW)) * bpp, kW * bpp);
             const uint8_t* p = row_.data();
             uint8_t* s = &red_[y * kW];
-            uint8_t* n = &green_[y * kW];
+            uint8_t* v = &bright_[y * kW];
             for (int x = 0; x < kW; ++x, p += bpp) {
-                const int r = p[ri], g = p[1], b = p[bi];
-                s[x] = static_cast<uint8_t>(std::max(0, std::min(g, b) - r));
-                n[x] = static_cast<uint8_t>(r);          // what a pale middle adds to cyan
+                const int r = p[ri], m = std::min(p[1], p[bi]);
+                v[x] = static_cast<uint8_t>(m);
+                s[x] = static_cast<uint8_t>(std::max(0, m - r));
             }
         }
-        Sight dot = findDot();
-        dot.y += dot.kind != Kind::None ? shift : 0;
-        return dot;
+        // The dot glows: bright in green and blue, and darker 5 px away on every side.
+        // A shoe, a sleeve or a cloud of hit effects stays bright on at least one side.
+        static constexpr int kDX[8] = {5, 4, 0, -4, -5, -4, 0, 4}, kDY[8] = {0, 4, 5, 4, 0, -4, -5, -4};
+        auto mean = [&](const auto& a, int x, int y, int h) {
+            int s = 0;
+            for (int j = y - h; j <= y + h; ++j)
+                for (int i = x - h; i <= x + h; ++i) s += a[j * kW + i];
+            return s / ((2 * h + 1) * (2 * h + 1));
+        };
+        int best = kCyanFall, bx = 0, by = 0;
+        for (int y = kUp + kHighest; y <= kUp + kLowest; ++y) {
+            for (int x = kHalfW - kCyanSideX; x <= kHalfW + kCyanSideX; ++x) {
+                if (bright_[y * kW + x] < kCyanBright) continue;
+                const int in = mean(bright_, x, y, 1);
+                if (in < kCyanBright - 10) continue;
+                int fall = 255;
+                for (int k = 0; k < 8 && fall > best; ++k) fall = std::min(fall, in - mean(bright_, x + kDX[k], y + kDY[k], 1));
+                if (fall > best && mean(red_, x, y, 2) >= kCyanTint) { best = fall; bx = x; by = y; }
+            }
+        }
+        if (best == kCyanFall) return {};
+        return {Kind::Dot, bx - kHalfW + 0.5f, by - kUp + 0.5f + shift, 0.0f, static_cast<float>(best)};
     }
 
 private:
@@ -185,6 +214,9 @@ private:
     static constexpr int kMinR = 9, kMaxR = 16, kRadii = kMaxR - kMinR + 1;
     static constexpr int kAngles = 24, kHalf = kAngles / 2;
     static constexpr float kRingScore = 0.80f;
+    static constexpr int kCyanFall = 14, kCyanBright = 180, kCyanTint = 12, kCyanSideX = 20;
+    static constexpr float kGunSpeed = 400.0f;       // px/s, a gun whose sight path was measured
+    static constexpr float kTrustTau = 0.15f, kTrustLeast = 0.35f;
     static constexpr int kDotContrast = 35, kDotTries = 4;
     static constexpr float kDotMiddle = 0.15f;       // how much brighter the middle is, of the redness
     static constexpr int kFilledRed = 60;            // mean redness inside a ring: an icon, not a sight
@@ -199,10 +231,21 @@ private:
     // Hip fire has no gun to wait for.
     bool sightRaised(int64_t captureUs, bool sighted) {
         const bool goesOn = sighted && sighted_ && captureUs >= seenUs_ && captureUs - seenUs_ <= kMaxGapUs;
-        if (sighted && !goesOn) sightedUs_ = captureUs;
+        if (sighted && !goesOn) { sightedUs_ = captureUs; trust_ = 1.0f; trustUs_ = 0; }
         sighted_ = sighted;
         seenUs_ = captureUs;
         return !sighted || captureUs - sightedUs_ >= raiseUs_;
+    }
+
+    // A real dot is seen in most frames and stays in place; crosshairs and blood are not.
+    void believe(const Sight& s, int64_t us) {
+        const bool good = s.kind != Kind::None && std::abs(s.x) <= 14.0f &&
+                          std::hypot(s.x - seenAt_.x, s.y - seenAt_.y) < 3.0f;
+        seenAt_ = s.kind != Kind::None ? Offset{s.x, s.y} : Offset{99.0f, 99.0f};
+        const float dt = trustUs_ && us > trustUs_ ? std::min((us - trustUs_) * 1e-6f, 0.03f) : 0.0f;
+        trustUs_ = us;
+        // Smoke, blood and recoil hide the dot while firing: that only counts in its favour.
+        if (good || !firing_) trust_ += (1.0f - std::exp(-dt / kTrustTau)) * ((good ? 1.0f : 0.0f) - trust_);
     }
 
     struct Bin { float x = 0.0f, y = 0.0f; bool known = false; };
@@ -388,6 +431,12 @@ private:
     }
 
     alignas(64) std::array<uint8_t, kW * 4> row_{};
+    float trust_ = 1.0f;            // that the sight on screen is the gun's own red dot
+    int64_t trustUs_ = 0;
+    Offset seenAt_{99.0f, 99.0f};
+public:
+    float trust() const { return trust_; }
+private:
     std::array<uint8_t, kW * kH> bright_{}, red_{}, green_{};
     std::array<uint8_t, kHalf * kW * kH> ridge_{};
     std::array<int, kHalf> across_{};

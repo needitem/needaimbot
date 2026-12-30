@@ -323,6 +323,9 @@ fusedPostprocessKernel(
     __shared__ float s_warpBestIou[MAX_SELECTION_WARPS];
     __shared__ uint8_t s_warpHasDist[MAX_SELECTION_WARPS];
     __shared__ uint8_t s_warpHasIou[MAX_SELECTION_WARPS];
+    __shared__ Detection s_warpHead[MAX_SELECTION_WARPS];
+    __shared__ float s_warpHeadDist[MAX_SELECTION_WARPS];
+    __shared__ uint8_t s_warpHasHead[MAX_SELECTION_WARPS];
 
     const int tid = threadIdx.x;
     const int lane = tid & (WARP_SIZE - 1);
@@ -337,6 +340,18 @@ fusedPostprocessKernel(
         }
         const float w = cached.x2 - cached.x1;
         const float h = cached.y2 - cached.y1;
+        // Our own moves shift every box on the screen. Look for the tracked target where
+        // they put it, or a fast turn makes it look like another one.
+        if (cached.classId >= 0 && d_aim_state && d_aim_config && d_aim_config->fast_predict != 0.0f) {
+            float sx, sy;
+            fastShown(d_aim_state, d_aim_state->frames_since_seen, sx, sy);
+            sx /= movement_scale_x;
+            sy /= movement_scale_y;
+            cached.x1 -= sx;
+            cached.x2 -= sx;
+            cached.y1 -= sy;
+            cached.y2 -= sy;
+        }
         s_prevTarget = cached;
         s_prevScorable =
             cached.classId >= 0 && cached.confidence > 0.0f && w > 0.0f && h > 0.0f;
@@ -356,6 +371,20 @@ fusedPostprocessKernel(
     bestByIou.classId = -1;
     float bestIou = -1.0f;
     int hasIou = 0;
+
+    // The head box of the body tracked so far (one frame late on a new target).
+    const bool headTrack = d_aim_config && d_aim_state && d_aim_config->head_track != 0.0f &&
+                           d_aim_config->fast_predict != 0.0f && prevScorable &&
+                           prevTarget.classId != head_class_id;
+    const float bodyW = prevTarget.x2 - prevTarget.x1, bodyH = prevTarget.y2 - prevTarget.y1;
+    const bool headKnown = headTrack && d_aim_state->head_known != 0;
+    const float headX = (prevTarget.x1 + prevTarget.x2) * 0.5f + (headKnown ? d_aim_state->head_dx * bodyH : 0.0f);
+    const float headY = prevTarget.y1 + (body_y_offset + (headKnown ? d_aim_state->head_dy : 0.0f)) * bodyH;
+    Detection bestHead = {};
+    bestHead.classId = -1;
+    float bestHeadDist = FLT_MAX;
+    int headFlag = 0;
+    int hasHead = 0;
 
     // Only classes that are both allowed and present can score.
     const int classLimit = (num_classes < 32) ? num_classes : 32;
@@ -387,6 +416,16 @@ fusedPostprocessKernel(
         const float aimY = (det.classId == head_class_id)
             ? (det.y1 + h * head_y_offset)
             : (det.y1 + h * body_y_offset);
+        if (headTrack && cls == head_class_id && h < 0.6f * bodyH &&
+            centerX > prevTarget.x1 && centerX < prevTarget.x2 &&
+            aimY > prevTarget.y1 - 0.1f * bodyH && aimY < prevTarget.y1 + 0.5f * bodyH) {
+            const float hx = centerX - headX, hy = aimY - headY, d2 = hx * hx + hy * hy;
+            if (!hasHead || d2 < bestHeadDist) {
+                bestHeadDist = d2;
+                bestHead = det;
+                hasHead = 1;
+            }
+        }
         const float dx = centerX - screen_center_x;
         const float dy = aimY - screen_center_y;
         const float effectiveDist = dx * dx + dy * dy;
@@ -446,8 +485,12 @@ fusedPostprocessKernel(
 
     warpReduceDistMin(bestByDist, bestDist, bestIsHead, hasDist);
     warpReduceIouMax(bestByIou, bestIou, hasIou);
+    if (headTrack) warpReduceDistMin(bestHead, bestHeadDist, headFlag, hasHead);
 
     if (lane == 0) {
+        s_warpHead[warp] = bestHead;
+        s_warpHeadDist[warp] = bestHeadDist;
+        s_warpHasHead[warp] = hasHead ? 1u : 0u;
         s_warpBestDistDet[warp] = bestByDist;
         s_warpBestIouDet[warp] = bestByIou;
         s_warpBestDist[warp] = bestDist;
@@ -466,12 +509,18 @@ fusedPostprocessKernel(
     // shuffle reduce, so lanes past warpCount only need their flags cleared.
     hasDist = 0;
     hasIou = 0;
+    hasHead = 0;
     if (lane < warpCount) {
         hasDist = s_warpHasDist[lane];
         if (hasDist) {
             bestByDist = s_warpBestDistDet[lane];
             bestDist = s_warpBestDist[lane];
             bestIsHead = s_warpBestIsHead[lane];
+        }
+        hasHead = s_warpHasHead[lane];
+        if (hasHead) {
+            bestHead = s_warpHead[lane];
+            bestHeadDist = s_warpHeadDist[lane];
         }
         hasIou = s_warpHasIou[lane];
         if (hasIou) {
@@ -481,6 +530,7 @@ fusedPostprocessKernel(
     }
     warpReduceDistMin(bestByDist, bestDist, bestIsHead, hasDist);
     warpReduceIouMax(bestByIou, bestIou, hasIou);
+    if (headTrack) warpReduceDistMin(bestHead, bestHeadDist, headFlag, hasHead);
 
     if (lane != 0) {
         return;
@@ -590,7 +640,8 @@ fusedPostprocessKernel(
         *d_selected_target = chosenTarget;
     }
 
-    const AimConfig aim_config = *d_aim_config;
+    AimConfig aim_config = *d_aim_config;
+    if (d_aim_state->has_track == 0) d_aim_state->head_known = 0;
 
     const float raw_center_x = (chosenTarget.x1 + chosenTarget.x2) * 0.5f;
     const float target_h = chosenTarget.y2 - chosenTarget.y1;
@@ -618,6 +669,51 @@ fusedPostprocessKernel(
             raw_center_y = cy + (body_y_offset - 0.5f) * d_aim_state->h_ema;
         } else {
             raw_center_y = chosenTarget.y1 + target_h * body_y_offset;
+        }
+    }
+
+    // Aim at the body's own head box. The body stays the thing that is tracked, so a head box
+    // that comes and goes does not look like motion; only the point to aim at moves.
+    if (aim_config.head_track != 0.0f && aim_config.fast_predict != 0.0f &&
+        chosenTarget.classId != head_class_id && target_h > 0.0f) {
+        // A new target: the scan above looked around the old one. Look once more, or the first
+        // move goes to the fixed point and the next one back to the head.
+        if (d_aim_state->has_track == 0) {
+            hasHead = 0;
+            const float px = raw_center_x, py = raw_center_y;
+            for (int v = 0; head_class_id >= 0 && ((allowedClassMask >> head_class_id) & 1u) && v < numVecs; ++v) {
+                float score[kVec];
+                readVec<kIsFp16, kVec>(d_raw_output,
+                    static_cast<size_t>(4 + head_class_id) * static_cast<size_t>(num_boxes) +
+                        static_cast<size_t>(v) * kVec, score);
+                for (int k = 0; k < kVec; ++k) {
+                    Detection det = {};
+                    if (!(score[k] > conf_threshold) ||
+                        !decodeBoxIfValid<kIsFp16>(d_raw_output, v * kVec + k, num_boxes, score[k],
+                                                   head_class_id, max_box_extent, det)) continue;
+                    const float hx = (det.x1 + det.x2) * 0.5f, hh = det.y2 - det.y1;
+                    const float hy = det.y1 + hh * head_y_offset;
+                    if (!(hh < 0.6f * target_h && hx > chosenTarget.x1 && hx < chosenTarget.x2 &&
+                          hy > chosenTarget.y1 - 0.1f * target_h && hy < chosenTarget.y1 + 0.5f * target_h)) continue;
+                    const float d2 = (hx - px) * (hx - px) + (hy - py) * (hy - py);
+                    if (!hasHead || d2 < bestHeadDist) { bestHeadDist = d2; bestHead = det; hasHead = 1; }
+                }
+            }
+        }
+        const float hy = bestHead.y1 + (bestHead.y2 - bestHead.y1) * head_y_offset;
+        const float hx = (bestHead.x1 + bestHead.x2) * 0.5f;
+        if (hasHead && hx > chosenTarget.x1 && hx < chosenTarget.x2 &&
+            hy > chosenTarget.y1 - 0.1f * target_h && hy < chosenTarget.y1 + 0.5f * target_h) {
+            const float ex = (hx - raw_center_x) / target_h, ey = (hy - raw_center_y) / target_h;
+            const float a = d_aim_state->head_known ? gpa::kAimHEma : 1.0f;
+            d_aim_state->head_dx += a * (ex - d_aim_state->head_dx);
+            d_aim_state->head_dy += a * (ey - d_aim_state->head_dy);
+            d_aim_state->head_known = 1;
+        }
+        if (d_aim_state->head_known) {
+            const float size = d_aim_state->h_ema > 0.0f ? d_aim_state->h_ema : target_h;
+            aim_config.shoot_offset_x -= d_aim_state->head_dx * size * movement_scale_x;
+            aim_config.shoot_offset_y -= d_aim_state->head_dy * size * movement_scale_y;
         }
     }
 

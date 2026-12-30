@@ -69,6 +69,11 @@ struct AimState {
     int fp_len = 0;     // frames of the current track in the ring
     int fp_delay = 0;   // frames; 0 = not set yet
     int fp_tests = 0;
+
+    // Where the head box sits, from the body's own aim point, as a share of the body height.
+    float head_dx = 0.0f;
+    float head_dy = 0.0f;
+    int head_known = 0;
 };
 
 // PTOS + 3-Model IMM controller configuration. CMA-ES optimised defaults.
@@ -87,6 +92,7 @@ struct AimConfig {
     float shoot_offset_y = 0.0f;
     float fast_predict = 0.0f;           // non-zero: fast_controller.cuh instead of PTOS+IMM
     float frame_dt = 1.0f / 143.0f;      // seconds per frame, from the measured rate
+    float head_track = 0.0f;             // non-zero: aim a body at its own head box, remembered while hidden
     float start_confidence = 0.0f;       // score a new target needs; the tracked one only needs conf_threshold
 };
 
@@ -148,7 +154,7 @@ cudaError_t postprocessYoloFusedGpu(
 } // namespace gpa
 
 // AimConfig is memcpy'd to the GPU and read by the kernels: guard its layout
-// (19 tunables from aim_params.def + 8 infrastructure fields, all 4 bytes).
+// (19 tunables from aim_params.def + 9 infrastructure fields, all 4 bytes).
 #include <cstddef>
 #include <type_traits>
 
@@ -164,7 +170,7 @@ constexpr int kNumTunables = 0
 }  // namespace aim_config_layout
 
 static_assert(aim_config_layout::kNumTunables == 20, "aim_params.def must have 20 entries");
-static_assert(sizeof(AimConfig) == 116, "AimConfig layout changed (GPU-uploaded struct)");
+static_assert(sizeof(AimConfig) == 120, "AimConfig layout changed (GPU-uploaded struct)");
 static_assert(offsetof(AimConfig, r_meas) == 0, "AimConfig layout changed");
 static_assert(offsetof(AimConfig, kp_lo) == 40, "AimConfig layout changed");
 static_assert(offsetof(AimConfig, max_step) == 68, "AimConfig layout changed");
@@ -173,7 +179,7 @@ static_assert(offsetof(AimConfig, px_per_count) == 76, "AimConfig layout changed
 static_assert(offsetof(AimConfig, distance_stickiness_factor) == 80, "AimConfig layout changed");
 static_assert(offsetof(AimConfig, shoot_offset_y) == 100, "AimConfig layout changed");
 static_assert(offsetof(AimConfig, frame_dt) == 108, "AimConfig layout changed");
-static_assert(offsetof(AimConfig, start_confidence) == 112, "AimConfig layout changed");
+static_assert(offsetof(AimConfig, start_confidence) == 116, "AimConfig layout changed");
 static_assert(std::is_standard_layout<AimConfig>::value, "AimConfig must be standard-layout");
 static_assert(std::is_trivially_copyable<AimConfig>::value, "AimConfig must be trivially copyable");
 }  // namespace gpa

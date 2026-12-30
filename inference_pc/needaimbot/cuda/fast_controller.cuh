@@ -69,6 +69,17 @@ __device__ __forceinline__ bool fastHas(const AimState* s, int k) {
     return k < s->fp_len && s->fp_ok[fastIdx(s, k)] != 0;
 }
 
+// How far our own moves turned the view between the last frame that saw the target and
+// this one, screen px. Call before this frame is pushed; `missed` frames had no target.
+__device__ __forceinline__ void fastShown(const AimState* s, int missed, float& sx, float& sy) {
+    sx = sy = 0.0f;
+    const int d = s->fp_delay;
+    if (d < 1 || missed < 0 || d - 1 + missed >= AimState::kFastHist) return;
+    const int was = fastIdx(s, d - 1 + missed);
+    sx = (d >= 2 ? s->fp_cx[fastIdx(s, d - 2)] : s->fp_cum_x) - s->fp_cx[was];
+    sy = (d >= 2 ? s->fp_cy[fastIdx(s, d - 2)] : s->fp_cum_y) - s->fp_cy[was];
+}
+
 // zx, zy: aim error without the shoot offset. Returns the wanted move in screen px.
 __device__ __forceinline__ void fastStep(AimState* s, float zx, float zy, float off_x, float off_y,
                                          bool fresh, bool class_changed, float dt,
