@@ -4,8 +4,12 @@
   ./gun.sh list                      잰 총과 지금 쓰는 총
   ./gun.sh use "폭파 AKM"            총 고르기. 대소문자는 상관없음 (실행 중에도 바로 바뀜)
   ./gun.sh use 없음                  반동 내리기 끄기 (./gun.sh off 와 같음)
-  ./gun.sh measure "폭파 AKM" [녹화폴더]
+  ./gun.sh parts                     파츠 종류와 반동 배율
+  ./gun.sh parts "AKM" 보정기 수직손잡이
+                                     끼운 파츠 바꾸기. 다 빼려면 없음 (실행 중에도 바로 바뀜)
+  ./gun.sh measure "폭파 AKM" [녹화폴더] [--parts 보정기 수직손잡이]
                                      녹화에서 반동을 재서 저장하고 고르기 (기본: 마지막 녹화)
+                                     --parts: 잴 때 끼고 있던 파츠. 없으면 파츠 없이 잰 것으로 봄
   ./gun.sh tune "폭파 AKM" [녹화폴더]
                                      반동을 내리며 쏜 녹화에서 남은 만큼을 재서 값을 고치기
   ./gun.sh sight "폭파 AKM" 녹화폴더 [녹화폴더...]
@@ -15,7 +19,8 @@
 
 재는 방법: ./gun.sh off 를 하고 ./needaimbot.sh 게임 --no-aim --record-aim 으로 켠다.
 사람이 없는 벽을 조준하고, 마우스를 움직이지 않고 탄창 끝까지 5번 쏜다. 매번 조준을 풀고
-2초 쉰다. 배율이나 부착물이 바뀌면 다시 잰다.
+2초 쉰다. 배율이 바뀌면 다시 잰다. 파츠 배율이 있는 게임은 파츠 없이 한 번만 재면 되고,
+없는 게임은 부착물이 바뀌어도 다시 잰다.
 
 맞추는 방법: ./needaimbot.sh 게임 --no-aim --record-aim 으로 켜고 똑같이 쏜 뒤 tune.
 
@@ -49,6 +54,79 @@ def save(path, d):
     with open(path + ".tmp", "w") as f:
         f.write(text + "\n")
     os.replace(path + ".tmp", path)
+
+
+# ---- attachments ---------------------------------------------------------------
+# "parts" of the file: {name: {"slot": ..., "recoil": what is left of the recoil}}. They multiply.
+# "first_px": some leave more of the recoil at first: this much more, reached after a second.
+# "estimated": worked out from the published number, not measured.
+# A gun keeps its recoil without any ("bare_up", "bare_side") and what is on it ("parts").
+# "up" and "side" are worked out from those, and are all that the program reads.
+
+def label(d, part):
+    return part + (" (추정)" if d["parts"].get(part, {}).get("estimated") else "")
+
+
+def left_with(d, parts):
+    r = 1.0
+    for p in parts:
+        r *= d["parts"][p]["recoil"]
+    return r
+
+
+def first_px(d, gun, parts, n):
+    c = sum(d["parts"][p].get("first_px", 0) for p in parts)
+    return [c * min(i * gun["step_ms"] / 1000, 1) for i in range(n)]
+
+
+def put_curve(d, gun, up, side, parts):
+    """Store a curve that was measured with these parts on."""
+    r = left_with(d, parts)
+    first = first_px(d, gun, parts, len(up))
+    gun["up"], gun["side"] = ([round(float(x), 1) for x in v] for v in (up, side))
+    if d.get("parts"):
+        gun["parts"] = list(parts)
+        gun["bare_up"], gun["bare_side"] = ([round(float(x - c) / r, 2) for x, c in zip(v, f)]
+                                             for v, f in ((up, first), (side, [0] * len(side))))
+
+
+def put_parts(d, gun, parts):
+    r = left_with(d, parts)
+    gun["parts"] = list(parts)
+    gun["up"] = [round(x * r + c, 1) for x, c in zip(gun["bare_up"], first_px(d, gun, parts, len(gun["bare_up"])))]
+    gun["side"] = [round(x * r, 1) for x in gun["bare_side"]]
+
+
+def slots(d):
+    """{slot: [part, ...]} in the order of the file"""
+    out = {}
+    for p, v in d.get("parts", {}).items():
+        out.setdefault(v["slot"], []).append(p)
+    return out
+
+
+def next_part(d, gun, slot):
+    """The parts after changing one slot to its next choice; nothing comes after the last."""
+    choice = [None] + slots(d)[slot]
+    now = next((p for p in gun["parts"] if p in choice), None)
+    new = choice[(choice.index(now) + 1) % len(choice)]
+    on = {d["parts"][p]["slot"]: p for p in gun["parts"]}
+    on[slot] = new
+    return [on[s] for s in slots(d) if on.get(s)]
+
+
+def check_parts(d, names):
+    if list(names) == [NONE]:
+        return []
+    if not d.get("parts"):
+        sys.exit("이 게임은 파츠 배율이 없습니다. 파츠가 다르면 다른 총으로 재 주세요.")
+    for p in names:
+        if p not in d["parts"]:
+            sys.exit("모르는 파츠입니다: %s (있는 파츠: %s)" % (p, ", ".join(d["parts"])))
+    by = [d["parts"][p]["slot"] for p in names]
+    if len(set(by)) < len(by):
+        sys.exit("같은 자리에는 하나만 낄 수 있습니다: %s" % ", ".join(names))
+    return sorted(names, key=lambda p: list(slots(d)).index(d["parts"][p]["slot"]))
 
 
 # ---- measuring: how far the scene moved, from the wall alone -------------------
@@ -143,11 +221,12 @@ def match(a, wa, b, wb, near, reach):
     return dx, dy, v, v - q.max()
 
 
-def follow(paths, still):
+def follow(paths, still, ready=None):
     """Path of the scene over one spray. Each frame is matched to several earlier ones, so errors do not add up."""
     import cv2, numpy as np
     cv2.setNumThreads(1)
-    p = [prep_glass(x) if still is None else prep(x, still) for x in paths]
+    ready = ready or (prep_glass if still is None else lambda x: prep(x, still))
+    p = [ready(x) for x in paths]
     pos, sure = np.zeros((len(p), 2)), np.zeros(len(p))
     for k in range(1, len(p)):
         e = []
@@ -191,13 +270,76 @@ def overlap(paths, pos, still):
     return float(np.nanmean(out)) if len(out) > 20 else 0.0
 
 
-def track(paths, still):
+def faint_rim(paths):
+    """The sight's own frame, dark against the wall that the spray starts on."""
+    import cv2, numpy as np
+    dark = np.mean([cv2.cvtColor(cv2.imread(p), cv2.COLOR_BGR2GRAY) < 30 for p in paths[20:60]], 0) > .15
+    return cv2.dilate(dark.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+
+
+def prep_faint(path, rim, wide=4):
+    """Like prep_glass for walls with little on them: weak marks count as much as strong ones,
+    and a tint over the whole picture or a dark roof does not hide it."""
+    import cv2, numpy as np
+    im = cv2.imread(path)
+    if im is None:
+        sys.exit("그림을 읽을 수 없습니다: %s" % path)
+    g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    h, w = g.shape
+    s = np.s_[int(GLASS[0] * h):int(GLASS[2] * h), int(GLASS[1] * w):int(GLASS[3] * w)]
+    d, top, see = im[..., 0].astype(int) - im[..., 2], im.max(2), ~rim[s]
+    if not see.any():
+        return np.zeros_like(g[s]), np.zeros_like(g[s])
+    d = d - np.median(d[s][see])
+    bad = (top > max(170, np.median(top[s][see]) + 75)) | (d > 30) | (d < -45) | rim
+    m = (cv2.dilate(bad.astype(np.uint8), np.ones((5, 5), np.uint8)) == 0).astype(np.float32)
+    f = lambda x, k: cv2.GaussianBlur(x, (0, 0), k) / np.maximum(cv2.GaussianBlur(m, (0, 0), k), 1e-3)
+    a = (f(g * m, 1.2) - f(g * m, wide)) * m
+    a = np.clip(a / np.maximum(np.sqrt(f(a * a, 10)), .4), -3, 3) * m
+    return a[s], m[s]
+
+
+def lines_up(p, pos):
+    """How well frames .12 s apart match when moved by the measured path. 0 unless a path 3 px off is clearly worse."""
+    import cv2, numpy as np
+    h, w = p[0][0].shape
+    out = []
+    for k in range(8, len(p), 3):
+        d, row = pos[k] - pos[k - 8], []
+        for off in (-3, 0, 3):
+            M = np.float32([[1, 0, -d[0]], [0, 1, -d[1] - off]])
+            m = (cv2.warpAffine(p[k][1], M, (w, h)) > .99) & (p[k - 8][1] > 0)
+            row.append(np.corrcoef(cv2.warpAffine(p[k][0], M, (w, h))[m], p[k - 8][0][m])[0, 1] if m.sum() > 600 else np.nan)
+        out.append(row)
+    out = np.array([r for r in out if np.isfinite(r).all()])
+    if len(out) < 20:
+        return 0.0
+    low, at, high = out.mean(0)
+    return float(at) if at > max(low, high) + .1 else 0.0
+
+
+def track_faint(paths):
+    rim = faint_rim(paths)
+    pos, sure = follow(paths, None, lambda x: prep_faint(x, rim))
+    n = seen_until(sure)
+    return pos[:n], sure[:n], lines_up([prep_faint(x, rim, 5) for x in paths[:n]], pos)
+
+
+def seen_until(sure):
+    """Frames before the wall is lost for good: past its top there is only sky, and after the last shot no sight."""
     import numpy as np
+    if not (sure > 1).any():
+        return len(sure)
+    n = np.where(sure > 1)[0][-1] + 1
+    while n > 40 and (sure[n - 20:n] > 1).mean() < .7:
+        n -= 1
+    return n
+
+
+def track(paths, still):
     pos, sure = follow(paths, still)
-    if still is None and (sure > 1).any():                          # past the top of the wall there is only sky
-        n = np.where(sure > 1)[0][-1] + 1
-        while n > 40 and (sure[n - 20:n] > 1).mean() < .7:
-            n -= 1
+    if still is None:
+        n = seen_until(sure)
         paths, pos, sure = paths[:n], pos[:n], sure[:n]
     return pos, sure, overlap(paths, pos, still)
 
@@ -321,6 +463,9 @@ def tracks_of(folder, need=1.0, least=3):
         if sum(fine(*f[1:]) for f in found) < least:
             print("  조준경 유리 안쪽만 보고 다시 잽니다.")
             found = pool.starmap(track, [(f, None) for f in files], chunksize=1)
+        if sum(fine(*f[1:]) for f in found) < least:
+            print("  벽 무늬가 흐려 다른 방법으로 다시 잽니다.")
+            found = pool.map(track_faint, files, chunksize=1)
     out = []
     for n, ((_, x, sent), (pos, sure, fit)) in enumerate(zip(sprays, found), 1):
         good = fine(sure, fit)
@@ -411,6 +556,9 @@ def main():
         sys.exit("없는 프로필입니다: %s" % name)
     path = os.path.join(ROOT, "guns", name + ".json")
     d = load(path)
+    worn = []
+    if a[:1] == ["measure"] and "--parts" in a:
+        a, worn = a[:a.index("--parts")], a[a.index("--parts") + 1:] or [NONE]
     cmd = a[0] if a else "pick" if sys.stdin.isatty() else "help"
     if len(a) > 1:                       # an existing name in any case
         a[1] = next((g for g in d["guns"] if g.lower() == a[1].lower()), a[1])
@@ -423,6 +571,8 @@ def main():
         print("프로필 %s" % name)
         for g, v in d["guns"].items():
             print("  %s %-12s %.1f초 동안 위로 %dpx (연사 %d번, 편차 %dpx), 조준점 %s" % ("*" if g == d["active"] else " ", g, (len(v["up"]) - 1) * v["step_ms"] / 1000, v["up"][-1], v["sprays"], v["spread_px"], where(v) if "sight_y" in v else "기본값"))
+            if v.get("parts"):
+                print("      파츠: %s" % ", ".join(label(d, p) for p in v["parts"]))
         print("  %s %-12s 반동을 내리지 않음" % (" " if d["active"] else "*", NONE))
         print("지금: %s" % (d["active"] or NONE))
     elif (cmd == "off" and len(a) == 1) or (cmd == "use" and a[1:] == [NONE]):
@@ -441,11 +591,24 @@ def main():
             d["active"] = ""
         save(path, d)
         print("%s: %s 지움" % (name, a[1]))
+    elif cmd == "parts" and len(a) == 1:
+        if not d.get("parts"):
+            print("%s: 파츠 배율이 없습니다." % name)
+        for s, ps in slots(d).items():
+            print("  %s: %s" % (s, ", ".join("%s %.2f배" % (label(d, p), d["parts"][p]["recoil"]) for p in ps)))
+    elif cmd == "parts" and len(a) > 2 and a[1] in d["guns"]:
+        parts, g = check_parts(d, a[2:]), d["guns"][a[1]]
+        if "bare_up" not in g:
+            sys.exit("파츠 없이 잰 값이 없는 총입니다. 다시 재 주세요: %s" % a[1])
+        put_parts(d, g, parts)
+        save(path, d)
+        print("%s: %s. 끝에서 %dpx 내립니다." % (a[1], ", ".join(parts) or "파츠 없음", g["up"][-1]))
     elif cmd == "measure" and len(a) in (2, 3):
         if not re.fullmatch(r"\w([\w -]{0,28}\w)?", a[1]):
             sys.exit("총 이름은 글자, 숫자, 띄어쓰기, -, _ 만 쓸 수 있습니다.")
         if a[1] == NONE:
             sys.exit("'%s'은 반동을 끄는 이름이라 총 이름으로 쓸 수 없습니다." % NONE)
+        parts = check_parts(d, worn) if worn else []
         px = cfg.get("profiles", {}).get(name, {}).get("aim_px_per_count")
         if not px:
             sys.exit("먼저 감도를 재 주세요: ./measure_sens.sh %s" % name)
@@ -460,8 +623,8 @@ def main():
         print("위로 %dpx, 옆으로 %+dpx, 연사마다 편차 최대 %dpx" % (up[-1], side[-1], spread))
         if spread > .25 * max(abs(up).max(), 40):
             sys.exit("연사마다 너무 달라 저장하지 않았습니다. 마우스를 움직이지 않고 다시 쏴 주세요.")
-        d["guns"][a[1]] = {"step_ms": round(STEP * 1000), "sprays": len(m), "spread_px": round(spread),
-                           "up": [round(float(x), 1) for x in up], "side": [round(float(x), 1) for x in side]}
+        d["guns"][a[1]] = {"step_ms": round(STEP * 1000), "sprays": len(m), "spread_px": round(spread)}
+        put_curve(d, d["guns"][a[1]], up, side, parts)
         put_sight(d["guns"][a[1]], sight_of([s[:2] for s in sprays_of(folder, 1.0, 3)]))
         d["active"] = a[1]
         save(path, d)
@@ -481,7 +644,7 @@ def main():
         m = left.mean(0)
         print("남은 양 평균: 세로 최대 %dpx, 가로 최대 %dpx (연사마다 편차 %d / %dpx)" % (
             max(m[0], key=abs), max(m[1], key=abs), left[:, 0].std(0, ddof=1).max(), left[:, 1].std(0, ddof=1).max()))
-        g["up"], g["side"] = ([round(float(x), 1) for x in v] for v in (up, side))
+        put_curve(d, g, up, side, g.get("parts", []))
         save(path, d)
         print("%s 값을 고쳤습니다. 이제 끝에서 %dpx 내립니다." % (a[1], up[-1]))
     else:

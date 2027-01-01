@@ -140,6 +140,7 @@ Run these on the Inference PC, in the repository folder. Replace `apex` with you
 | `./measure_sens.sh apex` | Measure sensitivity ([Measuring sensitivity](#measuring-sensitivity)) |
 | `./gun.sh measure "GUN NAME"` | Save a new gun from the last recording ([Adding a new gun](#adding-a-new-gun)) |
 | `./gun.sh tune "GUN NAME"` | Correct a gun by the recoil that was left |
+| `./gun.sh parts "GUN NAME" 보정기 수직손잡이` | PUBG: change the attachments on a gun (`없음` for none). In the menu: `z` muzzle, `x` grip, `c` stock |
 | `./gun.sh remove "GUN NAME"` | Delete a gun |
 
 ## Per-game settings
@@ -192,7 +193,7 @@ You measure each gun's recoil once and save it as a profile. When you fire, the 
 
 ![How far the view climbs with the recoil profile off and on](docs/gun_recoil_en.gif)
 
-- It works when you aim with the right button and fire **while no target is visible**. When a target is visible, the aim control already handles recoil, so nothing extra is pulled down.
+- It works when you aim with the right button and fire. With no target visible it pulls down the measured amount. **With a target visible**, the aim control cancels the recoil ahead of time: while you fire it measures how much of the recoil is left (you may be pulling down by hand or crouching) and pulls down only that much (games with `aim_fast_predict` on).
 - Each game profile has its own guns, saved in `guns/<game>.json`.
 
 ### Choosing a gun

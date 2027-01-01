@@ -8,7 +8,8 @@ import json, os, re, select, signal, sys, termios, time, tty, unicodedata
 
 import gun_recoil as gun
 
-KEYS = "123456789bcdefghijkmnopstuvwxyz"         # not a (aim), r (record), l (log), q (quit)
+KEYS = "123456789bdefghijkmnopstuvwy"            # not a (aim), r (record), l (log), q (quit)
+PART_KEYS = "zxc"                                # one for each slot of the chosen gun
 STATUS = re.compile(r"\[Simple\] FPS:([\d.]+) aim:(\w+) shoot:(\w+) drop:(\d+)(?: gun:(.*?))?(?= sens:|\s*$)")
 CONTROL = re.compile(r"\[Control\] aim:(\w+) record:(\w+)")
 PROBLEM = re.compile(r"error|fail|lost|disconnect|unplug|warning|full|stopped", re.I)
@@ -93,13 +94,19 @@ def screen(name, want, log, path, d, started, show_log, note):
     for k, g in list(zip(KEYS, names)) + [("0", "")]:
         s = fit("%s %s  %s" % (">" if g == now else " ", k, g or gun.NONE + " (반동을 내리지 않음)"), size.columns - 1)
         out.append("\x1b[7m" + s + " \x1b[0m" if g == now else s)
+    g = d["guns"].get(d["active"], {})
+    if d.get("parts") and "bare_up" in g:
+        out += ["", "파츠"]
+        for k, (slot, ps) in zip(PART_KEYS, gun.slots(d).items()):
+            on = next((gun.label(d, p) for p in g["parts"] if p in ps), gun.NONE)
+            out.append(fit("  %s  %s: %s" % (k, slot, on), size.columns - 1))
     # The program picks the file up within a second
     if log.status is not None and (running or "").strip() != now and time.time() - note[1] > 3:
         out.append("프로그램은 아직 '%s' 입니다" % ((running or "").strip() or gun.NONE))
     out.append("")
     for s in log.problems:
         out.append("\x1b[33m! " + fit(s, size.columns - 3) + "\x1b[0m")
-    out.append(fit("숫자: 총 바꾸기   a: 조준   r: 녹화   l: 로그 %s   q: 끄기" % ("닫기" if show_log else "보기"), size.columns - 1))
+    out.append(fit("숫자: 총 바꾸기   %sa: 조준   r: 녹화   l: 로그 %s   q: 끄기" % ("zxc: 파츠 바꾸기   " if d.get("parts") else "", "닫기" if show_log else "보기"), size.columns - 1))
     if show_log:
         room = max(0, size.lines - len(out) - 3)
         out += ["", fit(os.path.relpath(path, gun.ROOT), size.columns - 1)] + [fit(s, size.columns - 1) for s in log.lines[-room:] if room]
@@ -158,6 +165,11 @@ def main():
                     d["active"] = pick.get(k, "")
                     gun.save(guns, d)
                     note = (d["active"], time.time(), note[2])
+                elif k in PART_KEYS:
+                    g, ss = d["guns"].get(d["active"], {}), list(gun.slots(d))
+                    if "bare_up" in g and PART_KEYS.index(k) < len(ss):
+                        gun.put_parts(d, g, gun.next_part(d, g, ss[PART_KEYS.index(k)]))
+                        gun.save(guns, d)
                 elif k in "ar":
                     key = {"a": "aim", "r": "record"}[k]
                     # From what is really on: a recording may have stopped by itself
