@@ -1,8 +1,9 @@
 #pragma once
 
-// GunRecoil: cancels the measured recoil of the chosen gun while no target is
-// detected. With a target the aim controller sees the kick and corrects it, so
-// nothing is added then.
+// GunRecoil: cancels the measured recoil of the chosen gun. While no target is
+// detected step() gives the move itself. With a target the aim controller
+// (fast_controller.cuh) makes the move, from what ahead() told it for the same
+// frame: each stretch of the curve is cancelled by exactly one of the two.
 //
 // The curve is measured once per gun (./gun.sh measure) and stored in
 // guns/<profile>.json: how far the scene has moved on screen, in px, against the
@@ -10,8 +11,9 @@
 // The file is read again when it changes, so the gun can be switched mid-game.
 // It may also hold where the sight sits while firing, for ReticleTracker.
 //
-// step() runs on the completion worker only; the curve may be swapped from the
-// main loop at any time, and current() read from any thread.
+// step() runs on the completion worker only, ahead() on the submit path only; the
+// curve may be swapped from the main loop at any time, and current() read from any
+// thread.
 
 #include <algorithm>
 #include <cmath>
@@ -46,24 +48,20 @@ public:
         float pxPerCount = 1.0f;
     };
     struct Move { int dx = 0, dy = 0; };
+    // Screen px, + = scene moved down / right. All 0 when not firing.
+    struct Ahead {
+        float shownX = 0.0f, shownY = 0.0f;  // since the last frame, on screen now
+        float aheadX = 0.0f, aheadY = 0.0f;  // from now until a move sent now is seen
+        float stepX = 0.0f, stepY = 0.0f;    // the part that this frame's move cancels
+    };
 
     explicit GunRecoil(std::filesystem::path file) : file_(std::move(file)) { reloadIfChanged(); }
 
     Move step(const Frame& f) {
-        const int64_t gap = f.captureUs - lastUs_;
-        const bool on = f.aiming && f.firing && f.ads;
-        const bool goesOn = on && firing_ && gap >= 0 && gap <= kMaxGapUs;
-        lastUs_ = f.captureUs;
-        firing_ = on;
-        if (!on) return {};
-        if (!goesOn) {
-            startUs_ = f.captureUs;
-            doneS_ = kDelayS;
-            restX_ = restY_ = 0.0f;
-        }
-        const float t = (f.captureUs - startUs_) * 1e-6f + kDelayS;  // when this move will be seen
-        const float from = doneS_;
-        doneS_ = t;
+        const Span s = moveClock_.step(f);
+        if (!s.on) return {};
+        if (s.begins) restX_ = restY_ = 0.0f;
+        const float t = s.now + kDelayS, from = s.before + kDelayS;  // when this move will be seen
         const std::shared_ptr<const Curve> c = std::atomic_load(&curve_);
         if (!c || !(f.pxPerCount > 0.0f)) return {};
         if (f.hasTarget) { restX_ = restY_ = 0.0f; return {}; }
@@ -71,6 +69,22 @@ public:
         m.dx = whole(restX_, (c->at(c->side, t) - c->at(c->side, from)) / f.pxPerCount);
         m.dy = whole(restY_, (c->at(c->up, t) - c->at(c->up, from)) / f.pxPerCount);
         return m;
+    }
+
+    // Call once per submitted frame. hasTarget and pxPerCount are not used.
+    Ahead ahead(const Frame& f) {
+        const Span s = aheadClock_.step(f);
+        const std::shared_ptr<const Curve> c = std::atomic_load(&curve_);
+        if (!s.on || !c) return {};
+        const auto part = [&](const std::vector<float>& v, float from, float to) { return c->at(v, to) - c->at(v, from); };
+        Ahead a;
+        a.shownX = part(c->side, s.before, s.now);
+        a.shownY = part(c->up, s.before, s.now);
+        a.aheadX = part(c->side, s.now, s.now + kDelayS);
+        a.aheadY = part(c->up, s.now, s.now + kDelayS);
+        a.stepX = part(c->side, s.before + kDelayS, s.now + kDelayS);
+        a.stepY = part(c->up, s.before + kDelayS, s.now + kDelayS);
+        return a;
     }
 
     std::shared_ptr<const Curve> current() const { return std::atomic_load(&curve_); }
@@ -110,6 +124,27 @@ private:
     static constexpr int kMaxCounts = 60;           // per frame; the rest follows in the next ones
     static constexpr float kMaxPx = 3000.0f;
     static constexpr float kMaxSightPx = 45.0f;
+
+    struct Span { bool on = false, begins = false; float before = 0.0f, now = 0.0f; };  // s since the trigger
+
+    // Time in the spray. step() and ahead() run on different threads and need one each.
+    struct Clock {
+        int64_t lastUs = 0, startUs = 0;
+        bool firing = false;
+        Span step(const Frame& f) {
+            const int64_t gap = f.captureUs - lastUs;
+            const bool on = f.aiming && f.firing && f.ads;
+            Span s;
+            s.on = on;
+            s.begins = on && !(firing && gap >= 0 && gap <= kMaxGapUs);
+            if (s.begins) startUs = f.captureUs;
+            else if (on) s.before = (lastUs - startUs) * 1e-6f;
+            if (on) s.now = (f.captureUs - startUs) * 1e-6f;
+            lastUs = f.captureUs;
+            firing = on;
+            return s;
+        }
+    };
 
     static int whole(float& rest, float counts) {
         rest += counts;
@@ -166,7 +201,6 @@ private:
     bool seen_ = false;
     std::shared_ptr<const Curve> curve_;
 
-    int64_t lastUs_ = 0, startUs_ = 0;
-    bool firing_ = false;
-    float doneS_ = 0.0f, restX_ = 0.0f, restY_ = 0.0f;
+    Clock moveClock_, aheadClock_;
+    float restX_ = 0.0f, restY_ = 0.0f;
 };

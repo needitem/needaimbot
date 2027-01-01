@@ -372,7 +372,8 @@ __device__ __forceinline__ void computeAimMovement(
         float fx = 0.0f, fy = 0.0f;
         fastStep(s, (raw_center_x - screen_center_x) * movement_scale_x,
                  (raw_center_y - screen_center_y) * movement_scale_y,
-                 cfg.shoot_offset_x, cfg.shoot_offset_y, fresh_track, class_changed,
+                 cfg.shoot_offset_x, cfg.shoot_offset_y,
+                 cfg.recoil_ahead_x, cfg.recoil_ahead_y, fresh_track, class_changed,
                  cfg.frame_dt, fx, fy);
         s->has_track = 1;
         out_dx = 0;
@@ -380,10 +381,14 @@ __device__ __forceinline__ void computeAimMovement(
         if (cfg.aim_output_enabled == 0.0f) {
             s->residual_x = 0.0f;
             s->residual_y = 0.0f;
+            fastHostRecoil(s, cfg);
         } else {
             fx /= px_per_count;
             fy *= cfg.aim_y_scale / px_per_count;
             clampMaxStep(fx, fy, cfg.max_step / px_per_count);
+            // On top of the slew limit, which is there for wrong boxes.
+            fx += s->fp_part * cfg.recoil_step_x / px_per_count;
+            fy += s->fp_part * cfg.recoil_step_y * cfg.aim_y_scale / px_per_count;
             out_dx = emitMouseDelta(fx, &s->residual_x);
             out_dy = emitMouseDelta(fy, &s->residual_y);
         }

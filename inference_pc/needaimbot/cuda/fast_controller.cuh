@@ -11,6 +11,11 @@
 //      that every such case agrees on, so it is not sent twice.
 //   5. The delay (frames) is re-measured online, only from large moves of our own: box
 //      noise alone cannot tell one delay from another.
+//   6. The measured recoil of the gun (recoil_* in AimConfig) is known in advance. It is taken
+//      out of the target's own motion and cancelled on time; steps 1-4 only see what is left.
+//      Waiting to see it leaves the aim several px high for the whole spray.
+//      In play the view climbs less than in the measurement (the player pulls down too, or
+//      crouches: about half on a recorded Beryl), so the part that is real is fitted while firing.
 // Everything here is in screen px and seconds, so it does not depend on the frame rate,
 // the sensitivity or the game. Included by pd_controller.cuh.
 
@@ -38,6 +43,11 @@ __device__ constexpr int   kLegMin   = 1;         // frames per leg of the delay
 __device__ constexpr int   kLegMax   = 3;
 __device__ constexpr float kExcitePx = 5.0f;      // the test counts when one frame of delay changes it by this
 __device__ constexpr int   kMinTests = 30;
+__device__ constexpr float kPartStart = 0.35f;    // part of the measured recoil expected at first
+__device__ constexpr float kPartTrust = 3000.0f;  // weight of that, px^2
+__device__ constexpr float kPartTau   = 0.7f;     // s of firing that the fit remembers
+__device__ constexpr float kPartWinS  = 0.060f;   // the fit compares frames this far apart
+__device__ constexpr float kPartClip  = 20.0f;    // px that may differ from it: more is another box
 }  // namespace fastc
 
 // k frames ago, 0 = this frame.
@@ -53,23 +63,25 @@ __device__ __forceinline__ void fastPush(AimState* s, float zx, float zy, bool s
     s->fp_zy[i] = zy;
     s->fp_cx[i] = s->fp_cum_x;
     s->fp_cy[i] = s->fp_cum_y;
+    s->fp_rx[i] = s->fp_rec_x;
+    s->fp_ry[i] = s->fp_rec_y;
     s->fp_ok[i] = seen ? 1 : 0;
     if (s->fp_len < AimState::kFastHist) ++s->fp_len;
 }
 
-// Target position k frames ago with our own moves removed, for delay d (>= 1 frames).
+// Target position k frames ago with our own moves and the measured recoil removed, for delay d (>= 1 frames).
 __device__ __forceinline__ void fastWorld(const AimState* s, int k, int d, float& wx, float& wy) {
     const int i = fastIdx(s, k);
     const int m = fastIdx(s, k + d - 1);
-    wx = s->fp_zx[i] + s->fp_cx[m];
-    wy = s->fp_zy[i] + s->fp_cy[m];
+    wx = s->fp_zx[i] + s->fp_cx[m] - s->fp_part * s->fp_rx[i];
+    wy = s->fp_zy[i] + s->fp_cy[m] - s->fp_part * s->fp_ry[i];
 }
 
 __device__ __forceinline__ bool fastHas(const AimState* s, int k) {
     return k < s->fp_len && s->fp_ok[fastIdx(s, k)] != 0;
 }
 
-// How far our own moves turned the view between the last frame that saw the target and
+// How far our own moves and the recoil turned the view between the last frame that saw the target and
 // this one, screen px. Call before this frame is pushed; `missed` frames had no target.
 __device__ __forceinline__ void fastShown(const AimState* s, int missed, float& sx, float& sy) {
     sx = sy = 0.0f;
@@ -78,10 +90,20 @@ __device__ __forceinline__ void fastShown(const AimState* s, int missed, float& 
     const int was = fastIdx(s, d - 1 + missed);
     sx = (d >= 2 ? s->fp_cx[fastIdx(s, d - 2)] : s->fp_cum_x) - s->fp_cx[was];
     sy = (d >= 2 ? s->fp_cy[fastIdx(s, d - 2)] : s->fp_cum_y) - s->fp_cy[was];
+    sx -= s->fp_part * (s->fp_rec_x - s->fp_rx[fastIdx(s, missed)]);
+    sy -= s->fp_part * (s->fp_rec_y - s->fp_ry[fastIdx(s, missed)]);
 }
 
-// zx, zy: aim error without the shoot offset. Returns the wanted move in screen px.
+// A frame on which the host itself cancels the recoil (GunRecoil: no target to follow).
+__device__ __forceinline__ void fastHostRecoil(AimState* s, const AimConfig& cfg) {
+    s->fp_cum_x += cfg.recoil_step_x;
+    s->fp_cum_y += cfg.recoil_step_y;
+}
+
+// zx, zy: aim error without the shoot offset. rec_x, rec_y: recoil still to come before this
+// move shows. Returns the wanted move in screen px, without the move that cancels the recoil.
 __device__ __forceinline__ void fastStep(AimState* s, float zx, float zy, float off_x, float off_y,
+                                         float rec_x, float rec_y,
                                          bool fresh, bool class_changed, float dt,
                                          float& ux, float& uy) {
     using namespace fastc;
@@ -175,6 +197,24 @@ __device__ __forceinline__ void fastStep(AimState* s, float zx, float zy, float 
         }
     }
 
+    // --- How much of the measured recoil is real ---
+    {
+        const int n = min(max(__float2int_rz(kPartWinS / dt + 0.5f), 1), AimState::kFastHist - 2 - DM);
+        if (fastHas(s, n)) {
+            const float u = s->fp_ry[fastIdx(s, 0)] - s->fp_ry[fastIdx(s, n)];
+            if (u > 0.0f) {
+                float x0, y0, x1, y1;
+                fastWorld(s, 0, s->fp_delay, x0, y0);
+                fastWorld(s, n, s->fp_delay, x1, y1);
+                const float left = fminf(fmaxf(y0 - y1, -kPartClip), kPartClip);
+                const float keep = 1.0f - dt / kPartTau;
+                s->fp_ruu = keep * s->fp_ruu + u * u;
+                s->fp_ruw = keep * s->fp_ruw + u * (left + s->fp_part * u);
+            }
+        }
+        s->fp_part = fminf(fmaxf((kPartStart * kPartTrust + s->fp_ruw) / (kPartTrust + s->fp_ruu), 0.0f), 1.2f);
+    }
+
     // --- Velocity over the window ---
     const int D = s->fp_delay;
     float w0x, w0y, vx = 0.0f, vy = 0.0f;
@@ -221,8 +261,8 @@ __device__ __forceinline__ void fastStep(AimState* s, float zx, float zy, float 
 
     // --- Error once everything already sent has reached the screen ---
     const float T = static_cast<float>(D) * dt;
-    float ex = ax - s->fp_cum_x + m * kLeadX * T * vx - off_x;
-    float ey = ay - s->fp_cum_y + m * kLeadY * T * vy - off_y;
+    float ex = ax - s->fp_cum_x + s->fp_part * (s->fp_rec_x + rec_x) + m * kLeadX * T * vx - off_x;
+    float ey = ay - s->fp_cum_y + s->fp_part * (s->fp_rec_y + rec_y) + m * kLeadY * T * vy - off_y;
 
     // --- Moves that may be a frame early or late ---
     float sx = ex, sy = ey;   // smallest error among the cases, 0 if they disagree on the side

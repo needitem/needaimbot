@@ -340,6 +340,10 @@ fusedPostprocessKernel(
         }
         const float w = cached.x2 - cached.x1;
         const float h = cached.y2 - cached.y1;
+        if (d_aim_state && d_aim_config) {
+            d_aim_state->fp_rec_x += d_aim_config->recoil_shown_x;
+            d_aim_state->fp_rec_y += d_aim_config->recoil_shown_y;
+        }
         // Our own moves shift every box on the screen. Look for the tracked target where
         // they put it, or a fast turn makes it look like another one.
         if (cached.classId >= 0 && d_aim_state && d_aim_config && d_aim_config->fast_predict != 0.0f) {
@@ -587,6 +591,7 @@ fusedPostprocessKernel(
         //   drops, i.e. it pays most exactly when tracking is hardest.
         pushInflight(d_aim_state, 0.0f, 0.0f);
         fastPush(d_aim_state, 0.0f, 0.0f, false);
+        if (d_aim_config) fastHostRecoil(d_aim_state, *d_aim_config);
         writeEmptyInferenceResult(d_inference_result);
         return;
     }
@@ -609,6 +614,7 @@ fusedPostprocessKernel(
         // motion the measurement had long since absorbed.
         pushInflight(d_aim_state, 0.0f, 0.0f);
         fastPush(d_aim_state, 0.0f, 0.0f, false);
+        if (d_aim_config) fastHostRecoil(d_aim_state, *d_aim_config);
         writeEmptyInferenceResult(d_inference_result);
         return;
     }

@@ -60,10 +60,17 @@ struct AimState {
     float fp_zy[kFastHist] = {};
     float fp_cx[kFastHist] = {};
     float fp_cy[kFastHist] = {};
+    float fp_rx[kFastHist] = {};   // measured recoil shown up to that frame
+    float fp_ry[kFastHist] = {};
     int fp_ok[kFastHist] = {};
     float fp_J[3] = {};   // delay test cost: one frame less, current, one more
     float fp_cum_x = 0.0f;
     float fp_cum_y = 0.0f;
+    float fp_rec_x = 0.0f;
+    float fp_rec_y = 0.0f;
+    float fp_ruu = 0.0f;  // fit of the real recoil against the measured one: sums of U*U and U*W
+    float fp_ruw = 0.0f;
+    float fp_part = 0.0f; // real / measured, used for everything above
     float fp_dt = 0.0f;
     int fp_head = 0;
     int fp_len = 0;     // frames of the current track in the ring
@@ -92,6 +99,11 @@ struct AimConfig {
     float shoot_offset_y = 0.0f;
     float fast_predict = 0.0f;           // non-zero: fast_controller.cuh instead of PTOS+IMM
     float frame_dt = 1.0f / 143.0f;      // seconds per frame, from the measured rate
+    // Measured recoil of the gun, screen px, + = scene moves down / right. 0 when not firing.
+    // Used by fast_controller.cuh only.
+    float recoil_shown_x = 0.0f, recoil_shown_y = 0.0f;  // since the last frame, on screen now
+    float recoil_ahead_x = 0.0f, recoil_ahead_y = 0.0f;  // from now until this frame's move shows
+    float recoil_step_x = 0.0f, recoil_step_y = 0.0f;    // what this frame's move has to cancel
     float head_track = 0.0f;             // non-zero: aim a body at its own head box, remembered while hidden
     float start_confidence = 0.0f;       // score a new target needs; the tracked one only needs conf_threshold
 };
@@ -170,7 +182,7 @@ constexpr int kNumTunables = 0
 }  // namespace aim_config_layout
 
 static_assert(aim_config_layout::kNumTunables == 20, "aim_params.def must have 20 entries");
-static_assert(sizeof(AimConfig) == 120, "AimConfig layout changed (GPU-uploaded struct)");
+static_assert(sizeof(AimConfig) == 144, "AimConfig layout changed (GPU-uploaded struct)");
 static_assert(offsetof(AimConfig, r_meas) == 0, "AimConfig layout changed");
 static_assert(offsetof(AimConfig, kp_lo) == 40, "AimConfig layout changed");
 static_assert(offsetof(AimConfig, max_step) == 68, "AimConfig layout changed");
@@ -179,7 +191,7 @@ static_assert(offsetof(AimConfig, px_per_count) == 76, "AimConfig layout changed
 static_assert(offsetof(AimConfig, distance_stickiness_factor) == 80, "AimConfig layout changed");
 static_assert(offsetof(AimConfig, shoot_offset_y) == 100, "AimConfig layout changed");
 static_assert(offsetof(AimConfig, frame_dt) == 108, "AimConfig layout changed");
-static_assert(offsetof(AimConfig, start_confidence) == 116, "AimConfig layout changed");
+static_assert(offsetof(AimConfig, start_confidence) == 140, "AimConfig layout changed");
 static_assert(std::is_standard_layout<AimConfig>::value, "AimConfig must be standard-layout");
 static_assert(std::is_trivially_copyable<AimConfig>::value, "AimConfig must be trivially copyable");
 }  // namespace gpa

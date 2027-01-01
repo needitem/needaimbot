@@ -884,19 +884,33 @@ int main(int argc, char* argv[]) {
         // per-frame nudge would.
         gpa::AimConfig frameAimConfig = selectGpuAimConfig(frameButtonMask);
         const bool shooting = controller::maskShooting(frameButtonMask);
+        const int64_t frameUs = acquiredCaptureUnixMicros != 0 ? static_cast<int64_t>(acquiredCaptureUnixMicros) : nowUnixMicros();
         if (reticleTracker) {
             const auto gun = gunRecoil ? gunRecoil->current() : nullptr;
             const auto offset = reticleTracker->step(
                 static_cast<const uint8_t*>(pinnedRgbData), static_cast<int>(width), static_cast<int>(height),
                 bytesPerPixel,
-                acquiredCaptureUnixMicros != 0 ? static_cast<int64_t>(acquiredCaptureUnixMicros) : nowUnixMicros(),
-                aiming && shooting, controller::maskAds(frameButtonMask),
+                frameUs, aiming && shooting, controller::maskAds(frameButtonMask),
                 {cfg.shootOffsetX, cfg.shootOffsetY}, gun ? &gun->sight : nullptr);
             frameAimConfig.shoot_offset_x = offset.x;
             frameAimConfig.shoot_offset_y = offset.y;
         } else if (shooting) {
             frameAimConfig.shoot_offset_x = cfg.shootOffsetX;
             frameAimConfig.shoot_offset_y = cfg.shootOffsetY;
+        }
+        if (gunRecoil) {
+            GunRecoil::Frame f;
+            f.captureUs = frameUs;
+            f.aiming = aiming;
+            f.firing = shooting;
+            f.ads = controller::maskAds(frameButtonMask);
+            const auto a = gunRecoil->ahead(f);
+            frameAimConfig.recoil_shown_x = a.shownX;
+            frameAimConfig.recoil_shown_y = a.shownY;
+            frameAimConfig.recoil_ahead_x = a.aheadX;
+            frameAimConfig.recoil_ahead_y = a.aheadY;
+            frameAimConfig.recoil_step_x = a.stepX;
+            frameAimConfig.recoil_step_y = a.stepY;
         }
         // Inference also runs while the aim key is up (keep-warm), and nothing is
         // sent on those frames. The GPU has to know, because it records every
