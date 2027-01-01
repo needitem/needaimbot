@@ -34,7 +34,7 @@ RECORDS = os.path.join(ROOT, "inference_pc/datasets/record")
 ENGINES = os.path.join(ROOT, "engines")
 PAGE = os.path.join(ROOT, "tools/dataset_review.html")
 SAM = os.path.join(ENGINES, "sam2.1_base_plus")  # huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX, onnx/*
-REMOTE = os.environ.get("AIM_DATASET_REMOTE", "gdrive:aim-dataset")
+REMOTE = os.environ.get("AIM_DATASET_REMOTE", "gpersonal:aim-dataset")
 CLASSES = ("player", "head")
 KEEP, DOUBT, SEE = 0.30, 0.50, 0.15   # used as a label / sure / a hint that something is there
 
@@ -623,7 +623,7 @@ def save(rec, a):
 
     there = rclone("lsf", REMOTE)
     if there.returncode:
-        die("Drive에 연결할 수 없습니다. 로그인이 풀렸으면 rclone config reconnect gdrive: 를 실행하세요.\n" + there.stderr[-400:])
+        die("Drive에 연결할 수 없습니다. 로그인이 풀렸으면 rclone config reconnect gpersonal: 를 실행하세요.\n" + there.stderr[-400:])
     if os.path.basename(archive) in there.stdout.split("\n") and not a.replace:
         die("Drive에 이미 있습니다. 바꾸려면 --replace 를 붙이세요.")
     up = rclone("copyto", archive, target)

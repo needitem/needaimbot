@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>라벨 검수</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#111;color:#ddd;font:13px system-ui,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+button{background:#333;border:1px solid #555;color:#ddd;padding:5px 9px;border-radius:4px;cursor:pointer;font:inherit}
+button:hover:not(:disabled){background:#444}
+button:disabled{opacity:.35;cursor:default}
+header{padding:8px 14px;background:#1a1a1a;border-bottom:1px solid #333;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#fname{font-weight:bold;font-size:15px}
+.badge{padding:1px 7px;border-radius:3px;font-size:11px;margin-right:4px}
+.reviewed{background:#062;color:#5e5}.modified{background:#036;color:#5bf}.flagged{background:#630;color:#fb4}.draft{background:#437;color:#dbf}.clash{background:#722;color:#fbb}.excluded{background:#555;color:#fff}
+#filters{margin-left:auto;display:flex;gap:4px}
+#filters .on{background:#555;color:#fff}
+#prog{height:3px;background:#333}#prog div{height:100%;background:#0a0}
+main{flex:1;display:flex;gap:14px;padding:12px;min-height:0;justify-content:center}
+#stage{flex:1;min-width:0;display:flex;justify-content:center;align-items:flex-start}
+aside{width:230px;display:flex;flex-direction:column;gap:8px;overflow-y:auto;flex-shrink:0}
+.pn{background:#1a1a1a;border:1px solid #333;border-radius:6px;padding:9px;display:flex;flex-direction:column;gap:5px}
+.pn h3{font-size:11px;color:#999}
+.row{display:flex;gap:5px}.row>*{flex:1;min-width:0}
+.on1{outline:2px solid #fff}
+.go{background:#062}.fl{background:#530}
+.prop{background:#222;border:1px solid #444;border-radius:4px;padding:6px}
+.prop small{color:#aaa;display:block;margin-top:3px;overflow-wrap:anywhere}
+.err{color:#f88}
+input,select{background:#222;border:1px solid #444;color:#ddd;padding:4px 6px;border-radius:4px;font:inherit}
+footer{padding:5px 14px;background:#1a1a1a;border-top:1px solid #333;font-size:11px;color:#888;text-align:center}
+#notif{position:fixed;top:54px;left:50%;transform:translateX(-50%);background:#062;color:#fff;padding:6px 14px;border-radius:5px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:80vw}
+#notif.show{opacity:1}#notif.bad{background:#811}
+dialog{margin:auto;width:min(900px,92vw);background:#1a1a1a;color:#ddd;border:1px solid #555;border-radius:8px;padding:14px}
+dialog::backdrop{background:#000a}
+textarea{width:100%;height:65vh;background:#111;color:#ddd;border:1px solid #444;padding:10px;font:13px/1.5 monospace;margin:8px 0}
+#pad{flex-direction:row;gap:8px;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;flex-wrap:wrap}
+#pad button{padding:0;height:34px;touch-action:none;font-size:15px}
+#dpad{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;flex:1 1 120px}
+#dpad button:nth-child(1){grid-area:1/2}#dpad button:nth-child(2){grid-area:2/1}#dpad button:nth-child(3){grid-area:2/2;font-size:12px}
+#dpad button:nth-child(4){grid-area:2/3}#dpad button:nth-child(5){grid-area:3/2}
+#dpad #undo2{grid-area:1/1}#dpad #reset{grid-area:3/1;font-size:12px;background:#511}
+#sides{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;flex:2 1 190px}
+#sides div{display:grid;grid-template-columns:26px 1fr 1fr;gap:3px;align-items:center}
+#sides #steps{grid-column:1/3;grid-template-columns:26px repeat(4,1fr)}
+#cv{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+button{touch-action:manipulation}
+@media (max-width:800px){
+  body{height:100dvh}
+  header{padding:6px 8px;gap:6px}#filters{margin-left:0;overflow-x:auto}#filters button{white-space:nowrap}
+  input{font-size:16px}
+  main{flex-direction:column;padding:4px;gap:6px}
+  #stage{flex:none;width:100%;height:min(100vw,52dvh)}
+  aside{width:100%;flex:1;min-height:0;padding-bottom:env(safe-area-inset-bottom)}
+  aside button{min-height:42px}
+  .first{order:-1}
+  #pad{order:-2;flex-wrap:nowrap;padding:6px}#pad button{height:44px;min-height:0}
+  #dpad{flex:0 0 132px}#sides{flex:1}
+  .pn{flex-shrink:0}
+  footer{display:none}
+}
+</style>
+</head>
+<body>
+<header>
+  <button id="prev">◀</button><button id="next">▶</button>
+  <span id="fname"></span><span id="ctr"></span><span id="badges"></span>
+  <input id="jump" placeholder="번호 또는 이름" size="13">
+  <span id="ptxt"></span>
+  <div id="filters"></div>
+</header>
+<div id="prog"><div></div></div>
+<main>
+  <div id="stage"><canvas id="cv"></canvas></div>
+  <aside>
+    <div class="pn"><h3>자동 라벨</h3>
+      <button data-e="auto">자동 라벨 (A)</button>
+      <div class="row"><button data-e="opus">opus (O)</button><button data-e="codex">codex (C)</button><button data-e="agy">agy (G)</button></div>
+      <button id="skill">스킬 편집</button>
+      <div class="row"><select id="beng"><option>opus</option><option>codex</option></select><select id="bcnt"><option value="100">100장</option><option value="500">500장</option><option value="100000">끝까지</option></select></div>
+      <label><input type="checkbox" id="again"> 옛 스킬로 받은 초안도 다시</label>
+      <button id="batch">일괄 (이 장부터)</button><span id="bstat"></span>
+      <span id="queue"></span>
+      <div id="props" style="display:flex;flex-direction:column;gap:5px"></div>
+    </div>
+    <div class="pn"><h3>박스 종류</h3>
+      <div class="row"><button data-c="0">player (1)</button><button data-c="1">head (2)</button></div>
+      <span id="binfo"></span>
+      <div class="row"><button id="tog">종류 전환 (T)</button><button id="del">삭제 (Del)</button></div>
+      <div class="row"><button id="undo">되돌리기</button><button id="redo">다시하기</button></div>
+    </div>
+    <div class="pn" id="pad">
+      <div id="dpad"><button data-m="0,-1">▲</button><button data-m="-1,0">◀</button><button id="pick">선택</button><button data-m="1,0">▶</button><button data-m="0,1">▼</button><button id="undo2" title="되돌리기">↶</button><button id="reset">초기화</button></div>
+      <div id="sides">
+        <div>위<button data-s="1,-1">▲</button><button data-s="1,1">▼</button></div>
+        <div>왼<button data-s="0,-1">◀</button><button data-s="0,1">▶</button></div>
+        <div>아래<button data-s="3,-1">▲</button><button data-s="3,1">▼</button></div>
+        <div>오른<button data-s="2,-1">◀</button><button data-s="2,1">▶</button></div>
+        <div id="steps">px<button data-p="0.5">0.5</button><button data-p="1">1</button><button data-p="2">2</button><button data-p="5">5</button></div>
+      </div></div>
+    <div class="pn first"><button id="take" hidden>빨간 박스 넣기</button></div>
+    <div class="pn first"><button class="go" id="ok">검수 완료 + 다음 (Space)</button>
+      <div class="row"><button class="fl" id="flag">플래그 (F)</button><button id="drop" title="학습 목록에서 뺀다. 파일은 지우지 않는다">제외 (X)</button><button id="hide">라벨 숨김 (V)</button><button id="fit">화면 맞춤</button></div></div>
+  </aside>
+</main>
+<footer>←→ 이동 · 드래그 새 박스 · 클릭 선택(한 번 더 누르면 해제) · 휠 확대 · 선택한 박스는 드래그로 이동, 변과 모서리로 크기 조절 · Shift+드래그 항상 새 박스 · Shift+방향키 고른 px만큼 이동 · Esc 선택 해제 · V 라벨 숨김 · Ctrl+Z / Ctrl+Y</footer>
+<div id="notif"></div>
+<dialog id="dlg"><b>스킬 (opus, codex, agy 공통)</b> <small>tools/label_skill/SKILL.md · 저장하면 다음 요청부터 적용</small>
+  <textarea id="stext" spellcheck="false"></textarea>
+  <div class="row"><button id="scancel">닫기</button><button id="ssave" class="go">저장</button></div></dialog>
+<script>
+const $ = id => document.getElementById(id), cv = $('cv'), ctx = cv.getContext('2d');
+const PAD = 14, COL = ['#00e000', '#00d8ff'];
+const PCOL = {auto: '#ffd000', opus: '#ff8a3c', codex: '#d58cff', agy: '#ff6fae'};
+const FILTERS = {all: ['전체', () => true], unreviewed: ['미검수', f => !f.reviewed], draft: ['초안', f => f.draft && !f.reviewed], clash: ['애매함', f => f.clash && !f.reviewed], accepted: ['자동 승인', f => f.accepted], modified: ['수정됨', f => f.modified], flagged: ['플래그', f => f.flagged], excluded: ['제외', f => f.excluded]};
+let CLASSES = [], all = [], list = [], filter = 'all', idx = 0, cur = null;
+let boxes = [], original = [], props = {}, W = 1, H = 1, sc = 4, img = null, fitSc = 4, OX = PAD, OY = PAD, cw = 1, ch = 1;
+let draft = false, batch = null, seen = 0;
+let sel = -1, cls = 0, undoS = [], redoS = [], dirty = false, edits = 0, show = true, drag = null, peek = null;
+let jobs = [], waiting = {}, navId = 0, busy = false, poll = null;
+const cache = new Map();
+const copy = b => b.map(q => ({cls: q.cls, xyxy: [...q.xyxy]}));
+
+function notify(m, bad) {
+  const e = $('notif'); e.textContent = m; e.className = 'show' + (bad ? ' bad' : '');
+  clearTimeout(e.t); e.t = setTimeout(() => e.className = bad ? 'bad' : '', bad ? 5000 : 1200);
+}
+async function api(url, body) {
+  const r = await fetch(url, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || r.status);
+  return d;
+}
+const safe = fn => async (...a) => { try { return await fn(...a); } catch (e) { notify('실패: ' + e.message, true); } };
+
+// ---- frames
+function picture(key) {
+  if (!cache.has(key)) {
+    cache.set(key, new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => { cache.delete(key); no(new Error('이미지 ' + key)); }; i.src = '/image/' + key; }));
+    if (cache.size > 60) cache.delete(cache.keys().next().value);
+  }
+  return cache.get(key);
+}
+function counts() {
+  $('filters').replaceChildren(...Object.entries(FILTERS).map(([k, [name, test]]) => {
+    const b = document.createElement('button');
+    b.textContent = `${name} ${all.filter(test).length}`; b.className = k === filter ? 'on' : '';
+    b.onclick = safe(() => setFilter(k)); return b;
+  }));
+  const n = all.filter(f => f.reviewed).length;
+  $('prog').firstElementChild.style.width = 100 * n / all.length + '%';
+  $('ptxt').textContent = `검수 ${n}/${all.length}`;
+}
+async function setFilter(k) {
+  await save();
+  filter = k; list = all.filter(FILTERS[k][1]); counts();
+  await open_(Math.max(0, list.indexOf(cur)));
+}
+async function open_(i) {
+  const id = ++navId, f = list[i];
+  if (!f) { cur = null; boxes = []; props = {}; img = null; sel = -1; dirty = draft = false; render(); ui(); return; }
+  const [d, im] = await Promise.all([api('/api/frame/' + f.key), picture(f.key)]);
+  if (id !== navId) return;
+  idx = i; cur = f; img = im; [W, H] = d.size; boxes = d.boxes; original = d.original; props = d.proposals;
+  sel = -1; undoS = []; redoS = []; dirty = false; edits = 0; drag = null; peek = null;
+  // The answer of a batch stands in for the label, but only 검수 완료 (or a change by hand) saves it.
+  draft = !f.reviewed && !f.modified && ['codex', 'opus'].filter(e => props[e]).sort((a, b) => props[b].time - props[a].time)[0];
+  if (draft) { undoS = [copy(boxes)]; boxes = copy(props[draft].boxes); }
+  fit(); ui();
+  for (const n of [i + 1, i + 2, i - 1]) if (list[n]) picture(list[n].key).catch(() => {});
+}
+async function save(extra) {
+  if (!cur || (!dirty && !extra)) return;
+  const f = cur, at = edits, body = {...extra};
+  if (dirty || (draft && body.reviewed)) body.boxes = boxes;
+  const r = await api('/api/frame/' + f.key, body);
+  if (body.boxes) { f.modified = r.modified; if (f === cur && at === edits) dirty = false; }
+  Object.assign(f, extra); counts(); if (f === cur) badges();
+}
+// One move at a time: a held key must not save one frame's boxes into another.
+const step = fn => safe(async () => { if (busy || drag) return; busy = true; try { await fn(); } finally { busy = false; } });
+const go = n => step(async () => { if (!list[idx + n]) return; await save(); await open_(idx + n); })();
+const ok = step(async () => {
+  if (!cur) return;
+  await save({reviewed: true});
+  if (['unreviewed', 'draft', 'clash'].includes(filter)) { list.splice(idx, 1); await open_(Math.min(idx, list.length - 1)); }
+  else if (list[idx + 1]) await open_(idx + 1);
+  else notify('마지막 장입니다');
+});
+const flag = step(async () => { if (cur) await save({flagged: !cur.flagged}); });
+// Left out of train.txt / val.txt; the boxes stay as they were saved. Pressing it again asks for a review.
+const drop = step(async () => {
+  if (!cur) return;
+  const on = !cur.excluded, set = {excluded: on, reviewed: on};
+  await api('/api/frame/' + cur.key, set);
+  Object.assign(cur, set); dirty = false; counts(); badges();
+  if (!on) await open_(idx);
+  else if (['unreviewed', 'draft', 'clash'].includes(filter)) { list.splice(idx, 1); await open_(Math.min(idx, list.length - 1)); }
+  else if (list[idx + 1]) await open_(idx + 1);
+});
+const jump = step(async () => {
+  const t = $('jump').value.trim(); if (!t) return;
+  const i = /^\d+$/.test(t) ? t - 1 : list.findIndex(f => f.key.includes(t));
+  if (!list[i]) return notify('찾을 수 없습니다: ' + t, true);
+  await save(); await open_(i); $('jump').blur();
+});
+
+// ---- drawing
+function fit() {
+  const s = $('stage'), w = s.clientWidth, h = s.clientHeight, r = devicePixelRatio || 1;
+  sc = fitSc = Math.max(1, Math.min((w - 2 * PAD) / W, (h - 2 * PAD) / H));
+  cw = W * sc + 2 * PAD; ch = H * sc + 2 * PAD; OX = OY = PAD;
+  cv.width = cw * r; cv.height = ch * r; cv.style.width = cw + 'px'; cv.style.height = ch + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); render();
+}
+function rect(q, color, width, dash) {
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []);
+  ctx.strokeRect(OX + q[0] * sc, OY + q[1] * sc, (q[2] - q[0]) * sc, (q[3] - q[1]) * sc); ctx.setLineDash([]);
+}
+// Places of the shown draft that the engines do not agree on.
+const doubts = () => draft && !cur.reviewed && props[draft].doubt || [];
+const addable = () => doubts().filter(d => d.kind !== 'extra' && !boxes.some(b => b.cls === d.cls && b.xyxy.every((v, i) => Math.abs(v - d.box[i]) < 0.2)));
+function render() {
+  ctx.clearRect(0, 0, cw, ch);
+  if (!img) return;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, OX, OY, W * sc, H * sc);
+  if (show) boxes.forEach((b, i) => {
+    rect(b.xyxy, i === sel ? '#fff' : COL[b.cls], i === sel ? 2.5 : 1.5);
+    ctx.font = 'bold 12px system-ui'; ctx.fillStyle = COL[b.cls];
+    ctx.fillText(CLASSES[b.cls], OX + b.xyxy[0] * sc + 4, OY + b.xyxy[1] * sc + 14);
+    if (i === sel) { ctx.fillStyle = '#fff'; for (const x of [0, 2]) for (const y of [1, 3]) ctx.fillRect(OX + b.xyxy[x] * sc - 4, OY + b.xyxy[y] * sc - 4, 8, 8); }
+  });
+  if (peek && props[peek]) for (const b of props[peek].boxes) rect(b.xyxy, PCOL[peek], 2, [6, 4]);
+  for (const d of doubts()) {
+    rect(d.box, '#f33', 2, [6, 4]); ctx.font = 'bold 12px system-ui'; ctx.fillStyle = '#f33';
+    ctx.fillText(CLASSES[d.cls] + '?', OX + d.box[0] * sc + 4, OY + d.box[3] * sc - 5);
+  }
+  if (drag && drag.t === 'draw' && drag.q) rect(drag.q, COL[cls], 2, [4, 4]);
+}
+
+// ---- panel
+function badges() {
+  $('badges').replaceChildren(...['excluded', 'reviewed', 'modified', 'flagged', 'draft', 'clash'].filter(s => cur && (s === 'clash' ? draft && !cur.reviewed && cur.clash : s === 'draft' ? draft && !cur.reviewed : cur[s])).map(s => {
+    const e = document.createElement('span'); e.className = 'badge ' + s; e.textContent = {reviewed: '검수됨', modified: '수정됨', flagged: '플래그', excluded: '제외', draft: draft + ' 초안', clash: '애매함'}[s]; return e; }));
+}
+function ui() {
+  $('fname').textContent = cur ? cur.key : '(없음)';
+  $('ctr').textContent = cur ? `${idx + 1} / ${list.length}` : '';
+  const b = boxes[sel];
+  $('binfo').textContent = b ? `선택: ${CLASSES[b.cls]} [${b.xyxy.map(v => v.toFixed(1)).join(', ')}]` : `박스 ${boxes.length}개`;
+  $('take').hidden = !cur || !addable().length;
+  $('tog').disabled = $('del').disabled = !b; $('undo').disabled = $('undo2').disabled = !undoS.length; $('reset').disabled = !cur || JSON.stringify(boxes) === JSON.stringify(original); $('redo').disabled = !redoS.length;
+  document.querySelectorAll('[data-c]').forEach(e => e.classList.toggle('on1', +e.dataset.c === cls));
+  document.querySelectorAll('[data-m],[data-s]').forEach(e => e.disabled = !b); $('pick').disabled = !boxes.length;
+  document.querySelectorAll('[data-p]').forEach(e => e.classList.toggle('on1', +e.dataset.p === px));
+  badges(); panel();
+}
+function panel() {
+  const mine = e => jobs.find(j => cur && j.key === cur.key && j.engine === e);
+  const live = j => j && (j.state === 'wait' || j.state === 'run');
+  document.querySelectorAll('[data-e]').forEach(b => b.disabled = !cur || !!live(mine(b.dataset.e)));
+  const n = jobs.filter(live).length;
+  $('queue').textContent = n ? `작업 중 ${n}건 (다음 장으로 넘어가도 계속됩니다)` : '';
+  $('props').replaceChildren(...Object.keys(PCOL).filter(e => props[e] || mine(e)).map(e => {
+    const d = document.createElement('div'), t = document.createElement('small'), j = mine(e), p = props[e];
+    d.className = 'prop'; d.style.borderLeft = '4px solid ' + PCOL[e];
+    if (p) {
+      const a = document.createElement('button'), n = c => p.boxes.filter(b => b.cls === c).length;
+      a.textContent = `${e} 적용: player ${n(0)}, head ${n(1)}`; a.onclick = () => apply(e);
+      d.append(a); d.onmouseenter = () => { peek = e; render(); }; d.onmouseleave = () => { peek = null; render(); };
+      t.textContent = [p.note, p.skill && '스킬 ' + p.skill].filter(Boolean).join(' · ');
+    } else d.append(e);
+    if (live(j)) t.textContent = j.state === 'run' ? '실행 중…' : '대기 중…';
+    if (j && j.state === 'error') { t.textContent = j.error; t.className = 'err'; }
+    d.append(t); return d;
+  }));
+}
+
+// ---- automatic labels
+function apply(e) {
+  push(); boxes = copy(props[e].boxes); sel = -1; changed(); notify(`${e} 결과를 적용했습니다 (Ctrl+Z로 취소)`);
+}
+const label = safe(async e => {
+  if (!cur) return;
+  const f = cur, at = edits;
+  if (e === 'auto') {
+    const r = await api('/api/label/auto/' + f.key, {});
+    if (f !== cur) return;
+    props.auto = r; if (at === edits && !drag) apply(e); else panel();
+    return;
+  }
+  await api(`/api/label/${e}/${f.key}`, {});
+  waiting[e + '|' + f.key] = at;
+  await check();
+});
+const check = safe(async () => {
+  clearTimeout(poll);
+  try {
+    jobs = await api('/api/jobs');
+    for (const j of jobs) {
+      const k = j.engine + '|' + j.key;
+      if (!(k in waiting) || (j.state !== 'done' && j.state !== 'error')) continue;
+      const at = waiting[k]; delete waiting[k];
+      if (j.state === 'error') { notify(j.error, true); continue; }
+      if (!cur || cur.key !== j.key) { notify(`${j.engine} 완료: ${j.key}`); continue; }
+      const f = cur, d = await api('/api/frame/' + j.key);
+      if (f !== cur) continue;
+      props = d.proposals;
+      // Boxes changed by hand since the request stay; the result waits in the panel.
+      if (at === edits && !drag) apply(j.engine); else notify(`${j.engine} 완료. 패널에서 적용하세요`);
+    }
+    panel();
+  } finally {
+    if (jobs.some(j => j.state === 'wait' || j.state === 'run') || Object.keys(waiting).length) poll = setTimeout(check, 1000);
+  }
+});
+
+// ---- batch
+let bpoll = null;
+const watch = safe(async () => {
+  clearTimeout(bpoll);
+  try {
+    batch = await api('/api/batch?since=' + seen);
+    if (batch.done < seen) { seen = 0; return; }
+    seen += batch.keys.length;
+    if (batch.keys.length) { const k = new Set(batch.keys), c = new Set(batch.clash), a = new Set(batch.accepted); for (const f of all) if (a.has(f.key)) f.reviewed = f.accepted = f.draft = true; else if (k.has(f.key)) f.clash = c.has(f.key), f.draft = f.draft || ['codex', 'opus'].includes(batch.engine); counts(); }
+    $('batch').textContent = batch.stopping ? '멈추는 중…' : batch.live ? '일괄 중지' : '일괄 (이 장부터)';
+    $('batch').disabled = batch.stopping;
+    $('bstat').textContent = batch.total ? `${batch.engine} 일괄 ${batch.done}/${batch.total}` + (batch.failed ? ` · 실패 ${batch.failed}` : '') + (batch.error ? ` · 멈춤: ${batch.error}` : batch.live ? '' : ' · 끝') : '';
+    $('bstat').className = batch.error ? 'err' : '';
+  } finally { bpoll = setTimeout(watch, batch && batch.live ? 4000 : 30000); }
+});
+$('batch').onclick = safe(async () => {
+  if (batch && batch.live) await api('/api/batch', {stop: true});
+  else {
+    if (!cur || !confirm(`${cur.key}부터 검수하지 않은 ${$('bcnt').selectedOptions[0].text}을 ${$('beng').value}에 맡길까요? 사용 한도를 씁니다.`)) return;
+    seen = 0; await api('/api/batch', {engine: $('beng').value, from: all.indexOf(cur), count: +$('bcnt').value, redo: $('again').checked});
+  }
+  await watch();
+});
+
+// ---- editing
+function changed() { dirty = true; edits++; render(); ui(); }
+function push(state) { undoS.push(state || copy(boxes)); if (undoS.length > 100) undoS.shift(); redoS = []; }
+function swap(from, to) { if (!from.length || drag) return; to.push(copy(boxes)); boxes = from.pop(); if (!boxes[sel]) sel = -1; changed(); }
+function del() { if (sel < 0 || drag) return; push(); boxes.splice(sel, 1); sel = -1; changed(); }
+function toggle() { if (sel < 0 || drag) return; push(); boxes[sel].cls ^= 1; changed(); }
+function reset() {
+  if (!cur || drag) return;
+  push(); boxes = copy(original); sel = -1; changed(); notify('원본 라벨로 초기화했습니다 (되돌리기로 취소)');
+}
+function pickClass(c) { cls = c; ui(); }
+let px = 1;
+// `first` is false while a button is held, so that one press is one undo step.
+function nudge(dx, dy, first = true) {
+  if (sel < 0 || drag) return; const q = boxes[sel].xyxy;
+  dx = Math.max(-q[0], Math.min(W - q[2], dx * px)); dy = Math.max(-q[1], Math.min(H - q[3], dy * px));
+  if (!dx && !dy) return;
+  if (first) push(); boxes[sel].xyxy = [q[0] + dx, q[1] + dy, q[2] + dx, q[3] + dy]; changed();
+}
+function side(s, d, first = true) {
+  if (sel < 0 || drag) return; const q = boxes[sel].xyxy, m = s % 2 ? H : W;
+  const v = s < 2 ? Math.max(0, Math.min(q[s + 2] - 2, q[s] + d * px)) : Math.min(m, Math.max(q[s - 2] + 2, q[s] + d * px));
+  if (v === q[s]) return;
+  if (first) push(); boxes[sel].xyxy[s] = v; changed();
+}
+const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left - OX) / sc, (e.clientY - r.top - OY) / sc]; };
+const lim = (v, m) => Math.max(0, Math.min(m, v));
+function edge(q, x, y, touch) {  // which sides of the selected box are under the pointer
+  const r = Math.min((touch ? 18 : 7) / sc, Math.max(3 / sc, Math.min(q[2] - q[0], q[3] - q[1]) / 3)), inX = x > q[0] - r && x < q[2] + r, inY = y > q[1] - r && y < q[3] + r, o = [];
+  if (!inX || !inY) return o;
+  if (Math.abs(x - q[0]) < r) o.push(0); else if (Math.abs(x - q[2]) < r) o.push(2);
+  if (Math.abs(y - q[1]) < r) o.push(1); else if (Math.abs(y - q[3]) < r) o.push(3);
+  return o;
+}
+const inside = (q, x, y) => x >= q[0] && x <= q[2] && y >= q[1] && y <= q[3];
+function under(x, y) {  // the smallest box, so that a head inside a body can be picked
+  let best = -1, size = Infinity;
+  boxes.forEach((b, i) => { const q = b.xyxy, a = (q[2] - q[0]) * (q[3] - q[1]); if (inside(q, x, y) && a < size) { best = i; size = a; } });
+  return best;
+}
+// Two fingers zoom and move the picture; the box that the first finger began is dropped.
+const fingers = new Map(); let pinch = null;
+const spread = () => { const [a, b] = [...fingers.values()], r = cv.getBoundingClientRect();
+  return {d: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), x: (a[0] + b[0]) / 2 - r.left, y: (a[1] + b[1]) / 2 - r.top}; };
+function zoom(k, x0, y0, x, y) {
+  const n = Math.max(fitSc, Math.min(fitSc * 10, sc * k)); k = n / sc; sc = n;
+  OX = Math.max(cw - PAD - W * sc, Math.min(PAD, x - (x0 - OX) * k)); OY = Math.max(ch - PAD - H * sc, Math.min(PAD, y - (y0 - OY) * k));
+  render();
+}
+cv.onwheel = e => { e.preventDefault(); if (drag) return; const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; zoom(Math.exp(-e.deltaY / 400), x, y, x, y); };
+cv.onpointerdown = e => {
+  if (e.pointerType === 'touch') {
+    fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (fingers.size === 2) { if (drag && drag.before) boxes = drag.before; drag = null; pinch = spread(); return render(); }
+    if (fingers.size > 2 || pinch) return;
+  }
+  if (e.button || !cur || busy || drag) return;
+  e.preventDefault(); if (document.activeElement) document.activeElement.blur();
+  const [x, y] = at(e), q = sel >= 0 && !e.shiftKey ? boxes[sel].xyxy : null, before = copy(boxes);
+  const s = q ? edge(q, x, y, e.pointerType === 'touch') : [];
+  if (s.length) drag = {t: 'size', s, before};
+  else if (q && inside(q, x, y) && under(x, y) === sel) drag = {t: 'move', x, y, o: [...q], before};
+  else drag = {t: 'draw', x: lim(x, W), y: lim(y, H)};
+};
+window.onpointermove = e => {
+  if (fingers.has(e.pointerId)) {
+    fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pinch) { if (fingers.size === 2) { const p = spread(); zoom(p.d / pinch.d, pinch.x, pinch.y, p.x, p.y); pinch = p; } return; }
+  }
+  const [x, y] = at(e);
+  if (!drag) {
+    if (e.target !== cv) return;
+    const s = sel >= 0 ? edge(boxes[sel].xyxy, x, y) : [];
+    cv.style.cursor = s.length === 2 ? ((s[0] === 0) === (s[1] === 1) ? 'nwse-resize' : 'nesw-resize') : s.length ? (s[0] % 2 ? 'ns-resize' : 'ew-resize')
+      : sel >= 0 && under(x, y) === sel ? 'move' : 'crosshair';
+    return;
+  }
+  if (drag.t === 'draw') {
+    const a = lim(x, W), b = lim(y, H);
+    drag.q = [Math.min(a, drag.x), Math.min(b, drag.y), Math.max(a, drag.x), Math.max(b, drag.y)];
+  } else if (drag.t === 'move') {
+    const o = drag.o, dx = lim(o[0] + x - drag.x, W - (o[2] - o[0])) - o[0], dy = lim(o[1] + y - drag.y, H - (o[3] - o[1])) - o[1];
+    if (dx || dy) drag.moved = true;
+    boxes[sel].xyxy = [o[0] + dx, o[1] + dy, o[2] + dx, o[3] + dy];
+  } else {
+    const q = boxes[sel].xyxy; drag.moved = true;
+    for (const s of drag.s) {
+      const v = s % 2 ? y : x, m = s % 2 ? H : W;
+      q[s] = s < 2 ? Math.max(0, Math.min(q[s + 2] - 2, v)) : Math.min(m, Math.max(q[s - 2] + 2, v));
+    }
+  }
+  render();
+};
+window.onpointercancel = e => {
+  fingers.delete(e.pointerId); if (!fingers.size) pinch = null;
+  if (drag) { if (drag.before) boxes = drag.before; drag = null; render(); }
+};
+window.onpointerup = e => {
+  fingers.delete(e.pointerId);
+  if (pinch) { if (!fingers.size) pinch = null; return; }
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (d.t === 'draw') {
+    if (d.q && d.q[2] - d.q[0] >= 2 && d.q[3] - d.q[1] >= 2) { push(); boxes.push({cls, xyxy: d.q}); sel = boxes.length - 1; return changed(); }
+    sel = under(d.x, d.y);
+  } else if (d.moved) { push(d.before); return changed(); }
+  else if (d.t === 'move') sel = -1;  // a second tap lets go, so that a head can be drawn inside
+  render(); ui();
+};
+
+// ---- skill
+$('skill').onclick = safe(async () => { $('stext').value = (await api('/api/skill')).text; $('dlg').showModal(); });
+$('scancel').onclick = () => $('dlg').close();
+$('ssave').onclick = safe(async () => { const r = await api('/api/skill', {text: $('stext').value}); $('dlg').close(); notify('스킬 저장됨: ' + r.id); });
+
+// ---- pad
+function hold(b, fn) {
+  let t = null, n = 0;
+  const stop = () => { clearTimeout(t); t = null; };
+  b.onpointerdown = e => {
+    if (e.button || busy || !cur) return;
+    e.preventDefault(); stop(); const f = cur; n = edits; fn(true); let moved = edits !== n;
+    const again = () => { if (busy || cur !== f || sel < 0) return stop(); n = edits; fn(!moved); moved = moved || edits !== n; t = setTimeout(again, 70); };
+    t = setTimeout(again, 350);
+  };
+  b.onpointerup = b.onpointercancel = b.onpointerleave = stop;
+  b.oncontextmenu = e => e.preventDefault();
+}
+document.querySelectorAll('[data-m]').forEach(b => { const [x, y] = b.dataset.m.split(',').map(Number); hold(b, f => nudge(x, y, f)); });
+document.querySelectorAll('[data-s]').forEach(b => { const [s, d] = b.dataset.s.split(',').map(Number); hold(b, f => side(s, d, f)); });
+document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { px = +b.dataset.p; ui(); });
+$('pick').onclick = () => { if (!drag && boxes.length) { sel = (sel + 1) % boxes.length; render(); ui(); } };
+
+// ---- wiring
+$('prev').onclick = () => go(-1); $('next').onclick = () => go(1); $('ok').onclick = ok; $('flag').onclick = flag; $('drop').onclick = drop;
+const hide = () => { show = !show; $('hide').classList.toggle('on1', !show); render(); };
+$('hide').onclick = hide; $('fit').onclick = () => cur && fit();
+$('take').onclick = () => { const add = addable(); if (!add.length) return; push(); boxes.push(...add.map(d => ({cls: d.cls, xyxy: [...d.box]}))); sel = boxes.length - 1; dirty = true; edits++; render(); ui(); };
+$('reset').onclick = reset; $('undo').onclick = $('undo2').onclick = () => swap(undoS, redoS); $('redo').onclick = () => swap(redoS, undoS); $('del').onclick = del; $('tog').onclick = toggle;
+document.querySelectorAll('[data-e]').forEach(b => b.onclick = () => label(b.dataset.e));
+document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => pickClass(+b.dataset.c));
+document.addEventListener('click', e => { const b = e.target.closest('button'); if (b) b.blur(); });  // or Space presses it again
+const KEYS = {' ': ok, delete: del, backspace: del, 1: () => pickClass(0), 2: () => pickClass(1), t: toggle, f: flag, x: drop,
+  v: hide, escape: () => { sel = -1; render(); ui(); }, arrowleft: () => go(-1), arrowright: () => go(1),
+  a: () => label('auto'), o: () => label('opus'), c: () => label('codex'), g: () => label('agy')};
+const NUDGE = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+document.onkeydown = e => {
+  if ($('dlg').open) return;
+  if (e.target.id === 'jump') { if (e.key === 'Enter') jump(); return; }
+  const k = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey) {
+    if (k === 'z') { e.preventDefault(); e.shiftKey ? swap(redoS, undoS) : swap(undoS, redoS); }
+    else if (k === 'y') { e.preventDefault(); swap(redoS, undoS); }
+    else if (k === 's') { e.preventDefault(); safe(save)(); }
+    return;
+  }
+  if (e.shiftKey && NUDGE[e.key]) { e.preventDefault(); return nudge(...NUDGE[e.key]); }
+  if (e.repeat && !k.startsWith('arrow')) return;
+  if (KEYS[k]) { e.preventDefault(); KEYS[k](); }
+};
+// A phone may drop a page in the background without asking.
+document.onvisibilitychange = () => { if (document.hidden && !busy && !drag) safe(save)(); };
+window.onresize = () => { if (cur) fit(); };
+window.onbeforeunload = e => { if (dirty) e.preventDefault(); };
+
+safe(async () => {
+  const d = await api('/api/frames'); CLASSES = d.classes; all = list = d.frames; document.title = '라벨 검수: ' + d.name;
+  watch(); counts(); const first = all.findIndex(f => !f.reviewed); await open_(Math.max(0, first)); check();
+})();
+</script>
+</body>
+</html>

@@ -68,3 +68,6 @@ game_pc_rust/target/
 
 # ── machine-local network settings (real addresses) ──
 tools/net_local.sh
+
+# ── labelled datasets (screenshots, may show player names) ──
+/datasets/
